@@ -6,13 +6,14 @@ use super::Eip712PrefixAndDomainSeparator;
 /// Compute the CHIP-0037 EIP-712 domain separator for the given Chik network.
 ///
 /// Domain matches the schema mandated by CHIP-0037:
-/// `{ name: "Chik Coin Spend", version: "1", salt: <genesis_challenge> }`.
+/// `{ name: "Chia Coin Spend", version: "1", salt: <genesis_challenge> }`.
 pub fn eip712_domain_separator(genesis_challenge: Bytes32) -> Bytes32 {
     let type_hash = Keccak256::digest(b"EIP712Domain(string name,string version,bytes32 salt)");
 
     let mut to_hash = Vec::with_capacity(128);
     to_hash.extend_from_slice(&type_hash);
-    to_hash.extend_from_slice(&Keccak256::digest(b"Chik Coin Spend"));
+    // CHIP-0037 fixes the type name, so it stays as specified rather than being rebranded.
+    to_hash.extend_from_slice(&Keccak256::digest(b"Chia Coin Spend"));
     to_hash.extend_from_slice(&Keccak256::digest(b"1"));
     to_hash.extend_from_slice(&genesis_challenge);
 
@@ -32,10 +33,12 @@ pub fn eip712_prefix_and_domain_separator(
 }
 
 /// Keccak-256 hash of the canonical CHIP-0037 EIP-712 type signature,
-/// `ChikCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)`.
+/// `ChiaCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)`.
 pub fn eip712_type_hash() -> Bytes32 {
     Bytes32::new(
-        Keccak256::digest(b"ChikCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)").into(),
+        // The type signature is part of the CHIP-0037 wire format and is hashed verbatim.
+        Keccak256::digest(b"ChiaCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)")
+            .into(),
     )
 }
 

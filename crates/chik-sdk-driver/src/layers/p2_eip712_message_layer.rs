@@ -13,7 +13,7 @@ use crate::{DriverError, Layer, Puzzle, Spend, SpendContext};
 /// The CHIP-0037 EIP-712 message [`Layer`].
 ///
 /// Allows a coin to be controlled by an Ethereum-style wallet that signs an
-/// EIP-712 typed-data message of type `ChikCoinSpend(bytes32 coin_id, bytes32
+/// EIP-712 typed-data message of type `ChiaCoinSpend(bytes32 coin_id, bytes32
 /// delegated_puzzle_hash)`. The puzzle reconstructs the EIP-712 digest from
 /// the signed envelope (`\x19\x01 || domainSeparator || keccak256(typeHash ||
 /// coin_id || delegated_puzzle_hash)`) inside a `softfork` guard so the spend
@@ -51,7 +51,7 @@ impl P2Eip712MessageLayer {
     /// Compute the EIP-712 domain separator for the given Chik network.
     ///
     /// Domain matches the schema mandated by CHIP-0037:
-    /// `{ name: "Chik Coin Spend", version: "1", salt: <genesis_challenge> }`.
+    /// `{ name: "Chia Coin Spend", version: "1", salt: <genesis_challenge> }`.
     pub fn domain_separator(genesis_challenge: Bytes32) -> Bytes32 {
         eip712_domain_separator(genesis_challenge)
     }
@@ -207,7 +207,7 @@ mod tests {
             "ccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb"
         ));
         // Pinned digest produced by the canonical EIP-712 algorithm
-        // (`keccak256(typeHash || keccak256("Chik Coin Spend") ||
+        // (`keccak256(typeHash || keccak256("Chia Coin Spend") ||
         // keccak256("1") || mainnet_genesis)`); regenerate this if upstream
         // ever changes the EIP-712 schema.
         assert_eq!(

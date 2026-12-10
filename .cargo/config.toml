@@ -1,2 +1,11 @@
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+# The Windows builds of this SDK do not use the static CRT.
+#
+# zlib-ng (pulled in by `flate2` for offer compression) is configured through cmake, which always
+# compiles against the dynamic CRT, so its objects import `__imp__wassert`. Linking those objects
+# into a `+crt-static` binary leaves the symbol unresolved:
+#
+#   libz_sys-*.rlib(slide_hash_sse2.obj) : error LNK2019: unresolved external symbol __imp__wassert
+#
+# Matching the C dependency is the smaller change of the two, and it is what the Python, Node and
+# .NET bindings expect anyway. Keeping the static CRT would require vendoring libz-sys so that
+# zlib-ng can be built with `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`.

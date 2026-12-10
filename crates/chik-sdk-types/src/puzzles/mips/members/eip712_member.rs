@@ -10,7 +10,7 @@ use crate::{Mod, puzzles::Eip712PrefixAndDomainSeparator};
 
 /// A CHIP-0043 MIPS member puzzle controlled by an Ethereum-style secp256k1
 /// key that signs the canonical CHIP-0037 EIP-712 digest of
-/// `ChikCoinSpend(bytes32 coin_id, bytes32 delegated_puzzle_hash)`.
+/// `ChiaCoinSpend(bytes32 coin_id, bytes32 delegated_puzzle_hash)`.
 ///
 /// The puzzle verifies the signature on `signed_hash`, and checks that `signed_hash` is the
 /// Keccak-256 hash of `prefix_and_domain_separator` followed by the Keccak-256 hash of

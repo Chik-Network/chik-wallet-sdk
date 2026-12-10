@@ -1210,7 +1210,11 @@ fn mainnet_lineage() -> anyhow::Result<(Vec<MainnetSpend>, Vec<MainnetSpend>)> {
     Ok((lineage, rewards))
 }
 
+// The fixture below replays real spends recorded on another chain, and the rank-0 launcher
+// is only accepted when its puzzle commits to that chain's genesis challenge. Regenerate it
+// from a Chik mainnet plot NFT before enabling.
 #[test]
+#[ignore = "fixture was recorded on another chain; regenerate it from Chik mainnet"]
 fn test_mainnet_lineage() -> anyhow::Result<()> {
     use PoolSingletonState::{FarmingToPool, LeavingPool, SelfPooling};
 

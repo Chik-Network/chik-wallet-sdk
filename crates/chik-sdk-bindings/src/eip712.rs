@@ -9,7 +9,7 @@ use clvk_utils::TreeHash;
 use crate::K1PublicKey;
 
 /// Keccak-256 hash of the canonical CHIP-0037 EIP-712 type signature,
-/// `ChikCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)`.
+/// `ChiaCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)`.
 pub fn eip712_type_hash() -> Result<Bytes32> {
     Ok(puzzles::eip712_type_hash())
 }
