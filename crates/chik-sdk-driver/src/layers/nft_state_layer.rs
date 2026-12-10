@@ -1,13 +1,9 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::nft::{NftStateLayerArgs, NftStateLayerSolution};
 use chik_puzzles::NFT_STATE_LAYER_HASH;
-use chik_sdk_types::{
-    conditions::{NewMetadataOutput, UpdateNftMetadata},
-    run_puzzle,
-};
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::{CurriedProgram, ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
@@ -25,6 +21,7 @@ pub struct NftStateLayer<M, I> {
 }
 
 impl<M, I> NftStateLayer<M, I> {
+    /// Creates an [`NftStateLayer`] from its metadata, metadata updater, and inner puzzle.
     pub fn new(metadata: M, metadata_updater_puzzle_hash: Bytes32, inner_puzzle: I) -> Self {
         Self {
             metadata,
@@ -33,6 +30,7 @@ impl<M, I> NftStateLayer<M, I> {
         }
     }
 
+    /// Replaces the metadata, which can change its type.
     pub fn with_metadata<N>(self, metadata: N) -> NftStateLayer<N, I> {
         NftStateLayer {
             metadata,
@@ -44,7 +42,7 @@ impl<M, I> NftStateLayer<M, I> {
 
 impl<M, I> Layer for NftStateLayer<M, I>
 where
-    M: ToKlvm<Allocator> + FromKlvm<Allocator>,
+    M: ToClvk<Allocator> + FromClvk<Allocator>,
     I: Layer,
 {
     type Solution = NftStateLayerSolution<I::Solution>;
@@ -58,7 +56,7 @@ where
             return Ok(None);
         }
 
-        let args = NftStateLayerArgs::<NodePtr, M>::from_klvm(allocator, puzzle.args)?;
+        let args = NftStateLayerArgs::<NodePtr, M>::from_clvk(allocator, puzzle.args)?;
 
         if args.mod_hash != NFT_STATE_LAYER_HASH.into() {
             return Err(DriverError::InvalidModHash);
@@ -81,7 +79,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        let solution = NftStateLayerSolution::<NodePtr>::from_klvm(allocator, solution)?;
+        let solution = NftStateLayerSolution::<NodePtr>::from_clvk(allocator, solution)?;
         Ok(NftStateLayerSolution {
             inner_solution: I::parse_solution(allocator, solution.inner_solution)?,
         })
@@ -127,34 +125,5 @@ where
             },
         }
         .tree_hash()
-    }
-}
-
-impl<M, I> NftStateLayer<M, I> {
-    pub fn get_next_metadata(
-        allocator: &mut Allocator,
-        current_metadata: &M,
-        curent_metadata_updater_puzzle_hash: Bytes32,
-        condition: UpdateNftMetadata<NodePtr, NodePtr>,
-    ) -> Result<M, DriverError>
-    where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator>,
-    {
-        let real_metadata_updater_solution: Vec<NodePtr> = vec![
-            current_metadata.to_klvm(allocator)?,
-            curent_metadata_updater_puzzle_hash.to_klvm(allocator)?,
-            condition.updater_solution,
-        ];
-        let real_metadata_updater_solution = real_metadata_updater_solution.to_klvm(allocator)?;
-
-        let output = run_puzzle(
-            allocator,
-            condition.updater_puzzle_reveal,
-            real_metadata_updater_solution,
-        )?;
-
-        let parsed = NewMetadataOutput::<M, NodePtr>::from_klvm(allocator, output)?;
-
-        Ok(parsed.metadata_info.new_metadata)
     }
 }

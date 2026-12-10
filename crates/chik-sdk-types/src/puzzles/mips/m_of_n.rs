@@ -1,20 +1,31 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{M_OF_N, M_OF_N_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS `m_of_n` puzzle, which requires `required` of the members in a
+/// merkle tree to approve a delegated puzzle hash.
+///
+/// The leaves of the merkle tree are the members' puzzle hashes. The solution is a partially
+/// revealed tree in which each approving member is revealed with its solution. Each of them is
+/// run with the delegated puzzle hash prepended to its solution, and their conditions are
+/// combined. The puzzle asserts that the tree has the curried root and that exactly `required`
+/// members were run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct MofNArgs {
+    /// The number of members that must approve a spend.
     pub required: usize,
+    /// The root of the merkle tree of member puzzle hashes.
     pub merkle_root: Bytes32,
 }
 
 impl MofNArgs {
+    /// Creates new [`MofNArgs`] from the number of required members and the merkle root.
     pub fn new(required: usize, merkle_root: Bytes32) -> Self {
         Self {
             required,
@@ -25,51 +36,27 @@ impl MofNArgs {
 
 impl Mod for MofNArgs {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&M_OF_N_PUZZLE)
+        Cow::Borrowed(&M_OF_N)
     }
 
     fn mod_hash() -> TreeHash {
-        M_OF_N_PUZZLE_HASH
+        M_OF_N_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the MIPS `m_of_n` puzzle. See [`MofNArgs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct MofNSolution<P> {
+    /// The partially revealed merkle tree. A revealed member is
+    /// `(() member_puzzle . member_solution)`, a branch is `(left . right)`, and a subtree that
+    /// isn't revealed is replaced by its hash.
     pub proofs: P,
 }
 
 impl<P> MofNSolution<P> {
+    /// Creates a new [`MofNSolution`] from the partially revealed merkle tree.
     pub fn new(proofs: P) -> Self {
         Self { proofs }
     }
 }
-
-pub const M_OF_N_PUZZLE: [u8; 622] = hex!(
-    "
-    ff02ffff01ff02ff16ffff04ff02ffff04ff05ffff04ff0bffff04ffff02ff0c
-    ffff04ff02ffff04ff2fffff04ff17ff8080808080ff808080808080ffff04ff
-    ff01ffffff02ffff03ffff07ff0580ffff01ff02ff0cffff04ff02ffff04ff05
-    ffff04ff0bff8080808080ffff01ff04ff05ffff01ff80ff80808080ff0180ff
-    02ffff03ff09ffff01ff04ffff0bffff0102ffff05ffff02ff08ffff04ff02ff
-    ff04ff09ffff04ff0bff808080808080ffff05ffff02ff08ffff04ff02ffff04
-    ff0dffff04ff0bff80808080808080ffff04ffff02ff0affff04ff02ffff04ff
-    ff05ffff06ffff02ff08ffff04ff02ffff04ff09ffff04ff0bff808080808080
-    80ffff04ffff05ffff06ffff02ff08ffff04ff02ffff04ff0dffff04ff0bff80
-    808080808080ff8080808080ffff04ffff10ffff05ffff06ffff06ffff02ff08
-    ffff04ff02ffff04ff09ffff04ff0bff8080808080808080ffff05ffff06ffff
-    06ffff02ff08ffff04ff02ffff04ff0dffff04ff0bff808080808080808080ff
-    80808080ffff01ff04ffff0bffff0101ffff02ff1effff04ff02ffff04ff15ff
-    8080808080ffff04ffff02ff15ffff04ff0bff1d8080ffff01ff0180808080ff
-    0180ffff02ffff03ff05ffff01ff04ff09ffff02ff0affff04ff02ffff04ff0d
-    ffff04ff0bff808080808080ffff010b80ff0180ffff02ffff03ffff22ffff09
-    ff05ff81b780ffff09ff0bff278080ffff0157ffff01ff088080ff0180ff02ff
-    ff03ffff07ff0580ffff01ff0bffff0102ffff02ff1effff04ff02ffff04ff09
-    ff80808080ffff02ff1effff04ff02ffff04ff0dff8080808080ffff01ff0bff
-    ff0101ff058080ff0180ff018080
-    "
-);
-
-pub const M_OF_N_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "de27deb2ebc7f1e1b77e1d38cc2f9d90fbd54d4b13dd4e6fa1f659177e36ed4f"
-));

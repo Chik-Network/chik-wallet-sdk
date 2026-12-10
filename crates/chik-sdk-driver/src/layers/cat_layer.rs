@@ -1,14 +1,22 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::cat::{CatArgs, CatSolution};
 use chik_puzzles::CAT_PUZZLE_HASH;
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
 /// The CAT [`Layer`] enforces restrictions on the supply of a token.
 /// Specifically, unless the TAIL program is run, the supply cannot change.
+///
+/// The `CREATE_COIN` conditions output by the inner puzzle are wrapped in the same CAT layer, and
+/// the CAT coins spent together form a ring of announcements that ensures the total amount is
+/// preserved. Building the solutions for a ring is handled by [`Cat::spend_all`](crate::Cat::spend_all),
+/// so this layer is usually used to construct and parse the puzzle.
+///
+/// A [`CatLayer`] can't have another [`CatLayer`] as its inner puzzle, since the inner CAT's
+/// announcements would conflict with the outer CAT's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatLayer<I> {
     /// The asset id of the CAT token. This is the tree hash of the TAIL program.
@@ -18,6 +26,7 @@ pub struct CatLayer<I> {
 }
 
 impl<I> CatLayer<I> {
+    /// Creates a [`CatLayer`] for the asset id around the inner puzzle.
     pub fn new(asset_id: Bytes32, inner_puzzle: I) -> Self {
         Self {
             asset_id,
@@ -41,7 +50,7 @@ where
             return Ok(None);
         }
 
-        let args = CatArgs::<NodePtr>::from_klvm(allocator, puzzle.args)?;
+        let args = CatArgs::<NodePtr>::from_clvk(allocator, puzzle.args)?;
 
         if args.mod_hash != CAT_PUZZLE_HASH.into() {
             return Err(DriverError::InvalidModHash);
@@ -63,7 +72,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        let solution = CatSolution::<NodePtr>::from_klvm(allocator, solution)?;
+        let solution = CatSolution::<NodePtr>::from_clvk(allocator, solution)?;
         let inner_solution = I::parse_solution(allocator, solution.inner_puzzle_solution)?;
         Ok(CatSolution {
             inner_puzzle_solution: inner_solution,

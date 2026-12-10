@@ -1,19 +1,23 @@
 use chik_protocol::Bytes32;
-use chik_puzzle_types::{
-    nft::{NftOwnershipLayerArgs, NftStateLayerArgs},
-    singleton::SingletonArgs,
-};
+use chik_puzzle_types::nft::{NftOwnershipLayerArgs, NftStateLayerArgs};
 use chik_puzzles::NFT_STATE_LAYER_HASH;
-use chik_sdk_types::Mod;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::Allocator;
+use chik_sdk_types::{
+    Condition, Mod,
+    conditions::{CreateCoin, TransferNft},
+    run_puzzle,
+};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{
-    DriverError, Layer, NftOwnershipLayer, NftStateLayer, Puzzle, RoyaltyTransferLayer,
-    SingletonLayer,
+    DriverError, HashedPtr, Layer, NftOwnershipLayer, NftStateLayer, Puzzle, RoyaltyTransferLayer,
+    SingletonInfo, SingletonLayer, Spend, run_metadata_updater,
 };
 
+/// The layers of a standard NFT puzzle, from outermost to innermost: a [`SingletonLayer`],
+/// [`NftStateLayer`] (with metadata `M`), [`NftOwnershipLayer`] (with a [`RoyaltyTransferLayer`]),
+/// and the p2 puzzle `I`.
 pub type StandardNftLayers<M, I> =
     SingletonLayer<NftStateLayer<M, NftOwnershipLayer<RoyaltyTransferLayer, I>>>;
 
@@ -22,13 +26,13 @@ pub type StandardNftLayers<M, I> =
 ///
 /// This type can be used on its own for parsing, or as part of the [`Nft`](crate::Nft) primitive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NftInfo<M> {
+pub struct NftInfo {
     /// The coin id of the launcher coin that created this NFT's singleton.
     pub launcher_id: Bytes32,
 
     /// The metadata stored in the [`NftStateLayer`]. This can only be updated by
     /// going through the [`metadata_updater_puzzle_hash`](NftInfo::metadata_updater_puzzle_hash).
-    pub metadata: M,
+    pub metadata: HashedPtr,
 
     /// The puzzle hash of the metadata updater. This is used to update the metadata of the NFT.
     /// This is typically [`NFT_METADATA_UPDATER_DEFAULT_HASH`](chik_puzzles::NFT_METADATA_UPDATER_DEFAULT_HASH),
@@ -51,7 +55,8 @@ pub struct NftInfo<M> {
     /// however this may change in the future.
     pub royalty_puzzle_hash: Bytes32,
 
-    /// The royalty percentage to be paid out to the owner in offers involving this NFT.
+    /// The royalty percentage to be paid out to the [`royalty_puzzle_hash`](NftInfo::royalty_puzzle_hash)
+    /// in offers involving this NFT.
     /// This is represented as hundredths of a percent, so 300 is 3%.
     pub royalty_basis_points: u16,
 
@@ -60,10 +65,11 @@ pub struct NftInfo<M> {
     pub p2_puzzle_hash: Bytes32,
 }
 
-impl<M> NftInfo<M> {
+impl NftInfo {
+    /// Creates a new [`NftInfo`] from its fields.
     pub fn new(
         launcher_id: Bytes32,
-        metadata: M,
+        metadata: HashedPtr,
         metadata_updater_puzzle_hash: Bytes32,
         current_owner: Option<Bytes32>,
         royalty_puzzle_hash: Bytes32,
@@ -81,18 +87,6 @@ impl<M> NftInfo<M> {
         }
     }
 
-    pub fn with_metadata<N>(self, metadata: N) -> NftInfo<N> {
-        NftInfo {
-            launcher_id: self.launcher_id,
-            metadata,
-            metadata_updater_puzzle_hash: self.metadata_updater_puzzle_hash,
-            current_owner: self.current_owner,
-            royalty_puzzle_hash: self.royalty_puzzle_hash,
-            royalty_basis_points: self.royalty_basis_points,
-            p2_puzzle_hash: self.p2_puzzle_hash,
-        }
-    }
-
     /// Parses an [`NftInfo`] from a [`Puzzle`] by extracting the [`NftStateLayer`] and [`NftOwnershipLayer`].
     ///
     /// This will return a tuple of the [`NftInfo`] and its p2 puzzle.
@@ -102,20 +96,27 @@ impl<M> NftInfo<M> {
     pub fn parse(
         allocator: &Allocator,
         puzzle: Puzzle,
-    ) -> Result<Option<(Self, Puzzle)>, DriverError>
-    where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator>,
-    {
-        let Some(layers) = StandardNftLayers::<M, Puzzle>::parse_puzzle(allocator, puzzle)? else {
+    ) -> Result<Option<(Self, Puzzle)>, DriverError> {
+        let Some(layers) = StandardNftLayers::<HashedPtr, Puzzle>::parse_puzzle(allocator, puzzle)?
+        else {
             return Ok(None);
         };
 
+        // The royalty transfer layer curries in its own copy of the launcher id, which must match the singleton.
+        // Otherwise, the info wouldn't represent the puzzle that was parsed.
+        if layers.inner_puzzle.inner_puzzle.transfer_layer.launcher_id != layers.launcher_id {
+            return Err(DriverError::InvalidSingletonStruct);
+        }
+
         let p2_puzzle = layers.inner_puzzle.inner_puzzle.inner_puzzle;
 
-        Ok(Some((Self::from_layers(layers), p2_puzzle)))
+        Ok(Some((Self::from_layers(&layers), p2_puzzle)))
     }
 
-    pub fn from_layers<I>(layers: StandardNftLayers<M, I>) -> Self
+    /// Extracts the [`NftInfo`] from parsed [`StandardNftLayers`], hashing the p2 puzzle.
+    ///
+    /// Unlike [`NftInfo::parse`], this doesn't check that the launcher ids of the layers match.
+    pub fn from_layers<I>(layers: &StandardNftLayers<HashedPtr, I>) -> Self
     where
         I: ToTreeHash,
     {
@@ -143,8 +144,9 @@ impl<M> NftInfo<M> {
         }
     }
 
+    /// Constructs the [`StandardNftLayers`] for this NFT around the given p2 puzzle.
     #[must_use]
-    pub fn into_layers<I>(self, p2_puzzle: I) -> StandardNftLayers<M, I> {
+    pub fn into_layers<I>(self, p2_puzzle: I) -> StandardNftLayers<HashedPtr, I> {
         SingletonLayer::new(
             self.launcher_id,
             NftStateLayer::new(
@@ -163,13 +165,85 @@ impl<M> NftInfo<M> {
         )
     }
 
-    /// Calculates the inner puzzle hash of the NFT singleton.
+    /// Parses the child of an [`NftInfo`] from the p2 spend.
     ///
-    /// This includes both the [`NftStateLayer`] and [`NftOwnershipLayer`], but not the [`SingletonLayer`].
-    pub fn inner_puzzle_hash(&self) -> TreeHash
-    where
-        M: ToTreeHash,
-    {
+    /// This will automatically run the transfer program or metadata updater, if
+    /// they are revealed in the p2 spend's output conditions. This way the returned
+    /// [`NftInfo`] will have the correct owner (if present) and metadata.
+    ///
+    /// Returns the child info along with the odd-amount `CREATE_COIN` condition that created it.
+    /// If there are several such conditions, the last one is used. Returns
+    /// [`DriverError::MissingChild`] if there are none.
+    pub fn child_from_p2_spend(
+        &self,
+        allocator: &mut Allocator,
+        spend: Spend,
+    ) -> Result<(Self, CreateCoin<NodePtr>), DriverError> {
+        self.child_and_transfer_from_p2_spend(allocator, spend)
+            .map(|(info, create_coin, _)| (info, create_coin))
+    }
+
+    pub(crate) fn child_and_transfer_from_p2_spend(
+        &self,
+        allocator: &mut Allocator,
+        spend: Spend,
+    ) -> Result<(Self, CreateCoin<NodePtr>, Option<TransferNft>), DriverError> {
+        let output = run_puzzle(allocator, spend.puzzle, spend.solution)?;
+        let conditions = Vec::<Condition>::from_clvk(allocator, output)?;
+
+        let mut create_coin = None;
+        let mut new_owner = None;
+        let mut new_metadata = None;
+
+        for condition in conditions {
+            match condition {
+                Condition::CreateCoin(condition) if condition.amount % 2 == 1 => {
+                    create_coin = Some(condition);
+                }
+                Condition::TransferNft(condition) => {
+                    new_owner = Some(condition);
+                }
+                Condition::UpdateNftMetadata(condition) => {
+                    new_metadata = Some(condition);
+                }
+                _ => {}
+            }
+        }
+
+        let Some(create_coin) = create_coin else {
+            return Err(DriverError::MissingChild);
+        };
+
+        let mut info = *self;
+
+        if let Some(new_owner) = &new_owner {
+            info.current_owner = new_owner.launcher_id;
+        }
+
+        if let Some(new_metadata) = new_metadata {
+            let metadata_info = run_metadata_updater(
+                allocator,
+                &self.metadata,
+                self.metadata_updater_puzzle_hash,
+                new_metadata.updater_puzzle_reveal,
+                new_metadata.updater_solution,
+            )?;
+            info.metadata = metadata_info.new_metadata;
+            info.metadata_updater_puzzle_hash = metadata_info.new_updater_puzzle_hash;
+        }
+
+        info.p2_puzzle_hash = create_coin.puzzle_hash;
+
+        Ok((info, create_coin, new_owner))
+    }
+}
+
+impl SingletonInfo for NftInfo {
+    fn launcher_id(&self) -> Bytes32 {
+        self.launcher_id
+    }
+
+    fn inner_puzzle_hash(&self) -> TreeHash {
         NftStateLayerArgs {
             mod_hash: NFT_STATE_LAYER_HASH.into(),
             metadata: self.metadata.tree_hash(),
@@ -187,23 +261,18 @@ impl<M> NftInfo<M> {
         }
         .curry_tree_hash()
     }
-
-    /// Calculates the full puzzle hash of the NFT, which is the hash of the outer [`SingletonLayer`].
-    pub fn puzzle_hash(&self) -> TreeHash
-    where
-        M: ToTreeHash,
-    {
-        SingletonArgs::new(self.launcher_id, self.inner_puzzle_hash()).curry_tree_hash()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use chik_puzzle_types::nft::NftMetadata;
     use chik_sdk_test::Simulator;
-    use chik_sdk_types::Conditions;
+    use chik_sdk_types::{Conditions, conditions::TransferNft};
+    use clvk_traits::ToClvk;
 
-    use crate::{IntermediateLauncher, Launcher, NftMint, NftOwner, SpendContext, StandardLayer};
+    use crate::{
+        IntermediateLauncher, Launcher, NftMint, SingletonInfo, SpendContext, StandardLayer,
+    };
 
     use super::*;
 
@@ -222,20 +291,26 @@ mod tests {
         let mut metadata = NftMetadata::default();
         metadata.data_uris.push("example.com".to_string());
 
+        let metadata = ctx.alloc_hashed(&metadata)?;
+
         let (mint_nft, nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
             .mint_nft(
                 ctx,
-                NftMint::new(
+                &NftMint::new(
                     metadata,
                     alice.puzzle_hash,
                     300,
-                    Some(NftOwner::from_did_info(&did.info)),
+                    Some(TransferNft::new(
+                        Some(did.info.launcher_id),
+                        Vec::new(),
+                        Some(did.info.inner_puzzle_hash().into()),
+                    )),
                 ),
             )?;
 
         let _did = did.update(ctx, &alice_p2, mint_nft)?;
-        let original_nft = nft.clone();
+        let original_nft = nft;
         let _nft = nft.transfer(ctx, &alice_p2, alice.puzzle_hash, Conditions::new())?;
 
         sim.spend_coins(ctx.take(), &[alice.sk])?;
@@ -245,10 +320,9 @@ mod tests {
             .expect("missing nft puzzle");
 
         let mut allocator = Allocator::new();
-        let ptr = puzzle_reveal.to_klvm(&mut allocator)?;
+        let ptr = puzzle_reveal.to_clvk(&mut allocator)?;
         let puzzle = Puzzle::parse(&allocator, ptr);
-        let (nft_info, p2_puzzle) =
-            NftInfo::<NftMetadata>::parse(&allocator, puzzle)?.expect("not an nft");
+        let (nft_info, p2_puzzle) = NftInfo::parse(&allocator, puzzle)?.expect("not an nft");
 
         assert_eq!(nft_info, original_nft.info);
         assert_eq!(p2_puzzle.curried_puzzle_hash(), alice.puzzle_hash.into());

@@ -1,20 +1,32 @@
 use chik_protocol::Bytes32;
 use chik_puzzles::REVOCATION_LAYER_HASH;
-use chik_sdk_types::puzzles::{RevocationArgs, RevocationSolution};
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use chik_sdk_types::{
+    Mod,
+    puzzles::{RevocationArgs, RevocationSolution},
+};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
 /// The revocation [`Layer`] allows the issuer to revoke the asset.
+///
+/// The coin can either be spent by the inner puzzle, in which case the coins it creates are
+/// wrapped in the same revocation layer, or by the hidden puzzle (controlled by the issuer),
+/// whose output isn't wrapped. Both puzzles are curried by hash, so the one being used is revealed
+/// in the solution. This is used by revocable CATs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RevocationLayer {
+    /// The tree hash of the hidden puzzle, which can spend the coin without the inner puzzle's
+    /// permission.
     pub hidden_puzzle_hash: Bytes32,
+    /// The tree hash of the inner puzzle, which usually determines ownership.
     pub inner_puzzle_hash: Bytes32,
 }
 
 impl RevocationLayer {
+    /// Creates a [`RevocationLayer`] from the hidden puzzle hash and inner puzzle hash.
     pub fn new(hidden_puzzle_hash: Bytes32, inner_puzzle_hash: Bytes32) -> Self {
         Self {
             hidden_puzzle_hash,
@@ -35,7 +47,7 @@ impl Layer for RevocationLayer {
             return Ok(None);
         }
 
-        let args = RevocationArgs::from_klvm(allocator, puzzle.args)?;
+        let args = RevocationArgs::from_clvk(allocator, puzzle.args)?;
 
         if args.mod_hash != REVOCATION_LAYER_HASH.into() {
             return Err(DriverError::InvalidModHash);
@@ -51,7 +63,7 @@ impl Layer for RevocationLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(RevocationSolution::<NodePtr, NodePtr>::from_klvm(
+        Ok(RevocationSolution::<NodePtr, NodePtr>::from_clvk(
             allocator, solution,
         )?)
     }
@@ -74,6 +86,6 @@ impl Layer for RevocationLayer {
 
 impl ToTreeHash for RevocationLayer {
     fn tree_hash(&self) -> TreeHash {
-        RevocationArgs::new(self.hidden_puzzle_hash, self.inner_puzzle_hash).tree_hash()
+        RevocationArgs::new(self.hidden_puzzle_hash, self.inner_puzzle_hash).curry_tree_hash()
     }
 }

@@ -1,19 +1,27 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{ONE_OF_N, ONE_OF_N_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::{MerkleProof, Mod};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS `1_of_n` puzzle, which lets any one member in a merkle tree
+/// approve a delegated puzzle hash.
+///
+/// The leaves of the [`MerkleTree`](crate::MerkleTree) are the members' puzzle hashes. The solution
+/// reveals one member along with its [`MerkleProof`], and the member is run with the delegated
+/// puzzle hash prepended to its solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct OneOfNArgs {
+    /// The root of the merkle tree of member puzzle hashes.
     pub merkle_root: Bytes32,
 }
 
 impl OneOfNArgs {
+    /// Creates new [`OneOfNArgs`] from the merkle root.
     pub fn new(merkle_root: Bytes32) -> Self {
         Self { merkle_root }
     }
@@ -21,23 +29,28 @@ impl OneOfNArgs {
 
 impl Mod for OneOfNArgs {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&ONE_OF_N_PUZZLE)
+        Cow::Borrowed(&ONE_OF_N)
     }
 
     fn mod_hash() -> TreeHash {
-        ONE_OF_N_PUZZLE_HASH
+        ONE_OF_N_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the MIPS `1_of_n` puzzle. See [`OneOfNArgs`].
+#[derive(Debug, Clone, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct OneOfNSolution<P, S> {
+    /// The proof that the tree hash of `member_puzzle` is a leaf of the merkle tree.
     pub merkle_proof: MerkleProof,
+    /// The member puzzle to run.
     pub member_puzzle: P,
+    /// The solution for the member puzzle, which comes after the delegated puzzle hash.
     pub member_solution: S,
 }
 
 impl<P, S> OneOfNSolution<P, S> {
+    /// Creates a new [`OneOfNSolution`] from the merkle proof, member puzzle, and member solution.
     pub fn new(merkle_proof: MerkleProof, member_puzzle: P, member_solution: S) -> Self {
         Self {
             merkle_proof,
@@ -46,21 +59,3 @@ impl<P, S> OneOfNSolution<P, S> {
         }
     }
 }
-
-pub const ONE_OF_N_PUZZLE: [u8; 286] = hex!(
-    "
-    ff02ffff01ff02ffff03ffff09ff05ffff02ff06ffff04ff02ffff04ffff0bff
-    ff0101ffff02ff04ffff04ff02ffff04ff2fff8080808080ffff04ff17ff8080
-    80808080ffff01ff02ff2fffff04ff0bff5f8080ffff01ff088080ff0180ffff
-    04ffff01ffff02ffff03ffff07ff0580ffff01ff0bffff0102ffff02ff04ffff
-    04ff02ffff04ff09ff80808080ffff02ff04ffff04ff02ffff04ff0dff808080
-    8080ffff01ff0bffff0101ff058080ff0180ff02ffff03ff1bffff01ff02ff06
-    ffff04ff02ffff04ffff02ffff03ffff18ffff0101ff1380ffff01ff0bffff01
-    02ff2bff0580ffff01ff0bffff0102ff05ff2b8080ff0180ffff04ffff04ffff
-    17ff13ffff0181ff80ff3b80ff8080808080ffff010580ff0180ff018080
-    "
-);
-
-pub const ONE_OF_N_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "bcb9aa74893bebcfa2da87271b0330bf2773b6391144ae72262b6824d9c55939"
-));

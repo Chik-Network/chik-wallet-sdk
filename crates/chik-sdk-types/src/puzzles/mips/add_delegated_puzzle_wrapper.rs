@@ -1,19 +1,29 @@
 use std::borrow::Cow;
 
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{ADD_DPUZ_WRAPPER, ADD_DPUZ_WRAPPER_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS `add_dpuz_wrapper` puzzle, which wraps a delegated puzzle in a
+/// restriction.
+///
+/// When run, it runs the delegated puzzle with the delegated solution, then runs the wrapper with
+/// `(conditions . wrapper_solution)`, so that the wrapper can check or change the conditions. The
+/// [`EnforceDelegatedPuzzleWrappers`](super::EnforceDelegatedPuzzleWrappers) restriction requires
+/// the delegated puzzle of a MIPS spend to be wrapped this way.
+#[derive(Debug, Clone, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct AddDelegatedPuzzleWrapper<W, P> {
+    /// The wrapper program, which receives the delegated puzzle's conditions.
     pub wrapper: W,
+    /// The delegated puzzle that is being wrapped.
     pub delegated_puzzle: P,
 }
 
 impl<W, P> AddDelegatedPuzzleWrapper<W, P> {
+    /// Creates a new [`AddDelegatedPuzzleWrapper`] from the wrapper and delegated puzzle.
     pub fn new(wrapper: W, delegated_puzzle: P) -> Self {
         Self {
             wrapper,
@@ -24,22 +34,27 @@ impl<W, P> AddDelegatedPuzzleWrapper<W, P> {
 
 impl<W, P> Mod for AddDelegatedPuzzleWrapper<W, P> {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&ADD_DELEGATED_PUZZLE_WRAPPER_PUZZLE)
+        Cow::Borrowed(&ADD_DPUZ_WRAPPER)
     }
 
     fn mod_hash() -> TreeHash {
-        ADD_DELEGATED_PUZZLE_WRAPPER_PUZZLE_HASH
+        ADD_DPUZ_WRAPPER_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the MIPS `add_dpuz_wrapper` puzzle. See [`AddDelegatedPuzzleWrapper`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct AddDelegatedPuzzleWrapperSolution<W, P> {
+    /// The solution passed to the wrapper after the conditions.
     pub wrapper_solution: W,
+    /// The solution for the delegated puzzle.
     pub delegated_solution: P,
 }
 
 impl<W, P> AddDelegatedPuzzleWrapperSolution<W, P> {
+    /// Creates a new [`AddDelegatedPuzzleWrapperSolution`] from the wrapper and delegated
+    /// solutions.
     pub fn new(wrapper_solution: W, delegated_solution: P) -> Self {
         Self {
             wrapper_solution,
@@ -47,9 +62,3 @@ impl<W, P> AddDelegatedPuzzleWrapperSolution<W, P> {
         }
     }
 }
-pub const ADD_DELEGATED_PUZZLE_WRAPPER_PUZZLE: [u8; 19] =
-    hex!("ff02ff02ffff04ffff02ff05ff1780ff0b8080");
-
-pub const ADD_DELEGATED_PUZZLE_WRAPPER_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "6427724905f2dcf8187300ef9a0436a3c96198e4fcd17101d1ded9bc61c3f3bf"
-));

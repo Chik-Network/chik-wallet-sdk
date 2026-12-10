@@ -1,62 +1,132 @@
 name: Rust
 on:
+  # Releases run standalone so trusted publishing sees this workflow, not ci.yml
   push:
-    branches:
-      - main1
     tags:
       - "**"
+  workflow_call:
 
-  pull_request:
-    branches:
-      - "**"
+permissions:
+  contents: read
+  id-token: write
 
-concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow_ref, github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  # Fat LTO is only worth paying for on artifacts we publish
+  CARGO_PROFILE_RELEASE_LTO: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  lint:
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Cargo binstall
-        run: curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
+        uses: actions/checkout@v7
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install cargo-workspaces
-        run: cargo binstall cargo-workspaces --locked -y
-
-      - name: Install cargo-tarpaulin
-        run: cargo install cargo-tarpaulin --locked
-
-      - name: Run tests
-        run: cargo tarpaulin --release --workspace --exclude chik-wallet-sdk-napi --exclude chik-sdk-derive --exclude chik-wallet-sdk-py --exclude chik-wallet-sdk-wasm --exclude chik-sdk-bindings --exclude binky --exclude binky-macro --all-features --out xml
-
-      - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v4.0.1
+      - uses: Swatinem/rust-cache@v2
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Cleanup coverage reports
-        run: rm -f cobertura.xml
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-machete
+
+      - name: Fmt
+        run: cargo fmt --all -- --files-with-diff --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-features --all-targets
 
       - name: Unused dependencies
-        run: |
-          cargo binstall cargo-machete --locked -y
-          cargo machete
+        run: cargo machete
 
-      - name: Fmt
-        run: cargo fmt --all -- --files-with-diff --check
+      # Fails on missing docs and broken intra-doc links, with and without optional features
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          set -e
+          cargo doc --no-deps --workspace --exclude chik-wallet-sdk-napi --exclude chik-wallet-sdk-py --exclude chik-wallet-sdk-wasm --exclude chik-sdk-bindings --exclude binky --exclude binky-macro --exclude pyo3-stub-generator --exclude chik-sdk-cli --all-features
+          cargo doc --no-deps --workspace --exclude chik-wallet-sdk-napi --exclude chik-wallet-sdk-py --exclude chik-wallet-sdk-wasm --exclude chik-sdk-bindings --exclude binky --exclude binky-macro --exclude pyo3-stub-generator --exclude chik-sdk-cli
+
+  check-crates:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check individual crates
+        run: |
+          set -e
+          cargo check
+          cargo check --all-features
+          cargo check -p chik-sdk-driver
+          cargo check -p chik-sdk-driver --all-features
+          cargo check -p chik-sdk-client
+          cargo check -p chik-sdk-client --all-features
+          cargo check -p chik-sdk-coinset
+          cargo check -p chik-sdk-coinset --all-features
+          cargo check -p chik-sdk-cli
+          cargo check -p chik-sdk-signer
+          cargo check -p chik-sdk-test
+          cargo check -p chik-sdk-test --all-features
+          cargo check -p chik-sdk-types
+          cargo check -p chik-sdk-types --all-features
+          cargo check -p chik-sdk-utils
+          cargo check -p chik-sdk-bindings -F napi
+          cargo check -p chik-sdk-bindings -F wasm
+          cargo check -p chik-sdk-bindings -F pyo3
+          cargo check -p chik-sdk-bindings -F uniffi
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Run tests
+        run: cargo test --release --workspace --exclude chik-wallet-sdk-napi --exclude chik-sdk-derive --exclude chik-wallet-sdk-py --exclude chik-wallet-sdk-wasm --exclude chik-wallet-sdk-uniffi --exclude chik-sdk-bindings --exclude binky --exclude binky-macro --all-features
+
+      # The step above runs doctests with all features, this runs them without optional features
+      - name: Run doctests without optional features
+        run: cargo test --release --doc --workspace --exclude chik-wallet-sdk-napi --exclude chik-sdk-derive --exclude chik-wallet-sdk-py --exclude chik-wallet-sdk-wasm --exclude chik-sdk-bindings --exclude binky --exclude binky-macro --exclude pyo3-stub-generator --exclude chik-sdk-cli
+
+  publish:
+    if: startsWith(github.event.ref, 'refs/tags')
+    needs: [lint, check-crates, test]
+    # Trusted publishing requires a GitHub-hosted runner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-workspaces
+
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
 
       - name: Publish
-        if: startsWith(github.event.ref, 'refs/tags')
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.cargo_registry_token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo ws publish --publish-as-is --allow-dirty

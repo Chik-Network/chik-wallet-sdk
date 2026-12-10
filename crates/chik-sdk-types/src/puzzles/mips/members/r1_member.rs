@@ -1,20 +1,30 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
+use chik_puzzles::{SECP256R1_MEMBER, SECP256R1_MEMBER_HASH};
 use chik_secp::{R1PublicKey, R1Signature};
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS secp256r1 member puzzle, which approves a delegated puzzle hash
+/// with a secp256r1 signature.
+///
+/// The signature must be on the SHA-256 hash of the delegated puzzle hash followed by the coin id,
+/// and the puzzle outputs `ASSERT_MY_COIN_ID` so the signature is bound to the coin being spent.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct R1Member {
+    /// The secp256r1 public key that must sign.
     pub public_key: R1PublicKey,
 }
 
 impl R1Member {
+    /// Creates a new [`R1Member`] from the public key.
     pub fn new(public_key: R1PublicKey) -> Self {
         Self { public_key }
     }
@@ -22,34 +32,27 @@ impl R1Member {
 
 impl Mod for R1Member {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&R1_MEMBER)
+        Cow::Borrowed(&SECP256R1_MEMBER)
     }
 
     fn mod_hash() -> TreeHash {
-        R1_MEMBER_HASH
+        SECP256R1_MEMBER_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The member solution for [`R1Member`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct R1MemberSolution {
+    /// The coin id of the coin being spent.
     pub coin_id: Bytes32,
+    /// The signature on the hash of the delegated puzzle hash and coin id.
     pub signature: R1Signature,
 }
 
 impl R1MemberSolution {
+    /// Creates a new [`R1MemberSolution`] from the coin id and signature.
     pub fn new(coin_id: Bytes32, signature: R1Signature) -> Self {
         Self { coin_id, signature }
     }
 }
-
-pub const R1_MEMBER: [u8; 53] = hex!(
-    "
-    ff02ffff01ff04ffff04ff02ffff04ff17ff808080ffff841c3a8f00ff05ffff
-    0bff0bff1780ff2f8080ffff04ffff0146ff018080
-    "
-);
-
-pub const R1_MEMBER_HASH: TreeHash = TreeHash::new(hex!(
-    "05aaa1f2fb6c48b5bce952b09f3da99afa4241989878a9919aafb7d74b70ac54"
-));

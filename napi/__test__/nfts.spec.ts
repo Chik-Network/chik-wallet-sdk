@@ -1,7 +1,7 @@
 import test from "ava";
 
 import {
-  Klvm,
+  Clvk,
   Coin,
   Constants,
   CreatedDid,
@@ -13,23 +13,23 @@ import {
 
 test("mints and transfers an nft", (t) => {
   const sim = new Simulator();
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const alice = sim.bls(2n);
 
   // Create a DID
   const { did, parentConditions: didParentConditions } = createDid(
-    klvm,
+    clvk,
     alice.coin.coinId(),
-    alice.pk
+    alice.pk,
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     alice.coin,
     alice.pk,
-    klvm.delegatedSpend(
-      didParentConditions.concat([klvm.createCoin(alice.puzzleHash, 0n)])
-    )
+    clvk.delegatedSpend(
+      didParentConditions.concat([clvk.createCoin(alice.puzzleHash, 0n)]),
+    ),
   );
 
   // Mint an NFT
@@ -38,139 +38,139 @@ test("mints and transfers an nft", (t) => {
   const {
     nfts: [nft],
     parentConditions: mintParentConditions,
-  } = klvm.mintNfts(mintCoin.coinId(), [
+  } = clvk.mintNfts(mintCoin.coinId(), [
     new NftMint(
-      klvm.nil(),
+      clvk.nil(),
       Constants.nftMetadataUpdaterDefaultHash(),
       alice.puzzleHash,
       alice.puzzleHash,
       300,
-      null
+      null,
     ),
   ]);
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     mintCoin,
     alice.pk,
-    klvm.delegatedSpend(mintParentConditions)
+    clvk.delegatedSpend(mintParentConditions),
   );
 
   // Assign the NFT to the DID by spending both
-  klvm.spendNft(
+  clvk.spendNft(
     nft,
-    klvm.standardSpend(
+    clvk.standardSpend(
       alice.pk,
-      klvm.delegatedSpend([
-        klvm.createCoin(alice.puzzleHash, 1n, klvm.alloc([alice.puzzleHash])),
-        klvm.transferNft(did.info.launcherId, [], did.info.innerPuzzleHash()),
-      ])
-    )
+      clvk.delegatedSpend([
+        clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
+        clvk.transferNft(did.info.launcherId, [], did.info.innerPuzzleHash()),
+      ]),
+    ),
   );
 
-  klvm.spendDid(
+  clvk.spendDid(
     did,
-    klvm.standardSpend(
+    clvk.standardSpend(
       alice.pk,
-      klvm.delegatedSpend([
-        klvm.createCoin(alice.puzzleHash, 1n, klvm.alloc([alice.puzzleHash])),
-        klvm.createPuzzleAnnouncement(nft.info.launcherId),
-      ])
-    )
+      clvk.delegatedSpend([
+        clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
+        clvk.createPuzzleAnnouncement(nft.info.launcherId),
+      ]),
+    ),
   );
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
 
   t.true(true);
 });
 
 test("mints 5 nfts", (t) => {
   const sim = new Simulator();
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const alice = sim.bls(6n);
 
   // Create a DID
   const { did, parentConditions: didParentConditions } = createDid(
-    klvm,
+    clvk,
     alice.coin.coinId(),
-    alice.pk
+    alice.pk,
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     alice.coin,
     alice.pk,
-    klvm.delegatedSpend(
-      didParentConditions.concat([klvm.createCoin(alice.puzzleHash, 0n)])
-    )
+    clvk.delegatedSpend(
+      didParentConditions.concat([clvk.createCoin(alice.puzzleHash, 0n)]),
+    ),
   );
 
   // Mint 5 NFTs
   const mintCoin = new Coin(alice.coin.coinId(), alice.puzzleHash, 0n);
 
-  const { nfts, parentConditions: mintParentConditions } = klvm.mintNfts(
+  const { nfts, parentConditions: mintParentConditions } = clvk.mintNfts(
     mintCoin.coinId(),
     Array.from(
       { length: 5 },
       () =>
         new NftMint(
-          klvm.nil(),
+          clvk.nil(),
           Constants.nftMetadataUpdaterDefaultHash(),
           alice.puzzleHash,
           alice.puzzleHash,
           300,
-          null
-        )
-    )
+          null,
+        ),
+    ),
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     mintCoin,
     alice.pk,
-    klvm.delegatedSpend(mintParentConditions)
+    clvk.delegatedSpend(mintParentConditions),
   );
 
   // Transfer all of the NFTs to the same p2 puzzle hash
   for (const nft of nfts) {
-    klvm.spendNft(
+    clvk.spendNft(
       nft,
-      klvm.standardSpend(
+      clvk.standardSpend(
         alice.pk,
-        klvm.delegatedSpend([
-          klvm.createCoin(alice.puzzleHash, 1n, klvm.alloc([alice.puzzleHash])),
-        ])
-      )
+        clvk.delegatedSpend([
+          clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
+        ]),
+      ),
     );
   }
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
 
   t.true(true);
 });
 
 function createDid(
-  klvm: Klvm,
+  clvk: Clvk,
   parentCoinId: Buffer,
-  pk: PublicKey
+  pk: PublicKey,
 ): CreatedDid {
   const p2PuzzleHash = standardPuzzleHash(pk);
-  const eveDid = klvm.createEveDid(parentCoinId, p2PuzzleHash);
+  const eveDid = clvk.createEveDid(parentCoinId, p2PuzzleHash);
 
-  klvm.spendDid(
+  clvk.spendDid(
     eveDid.did,
-    klvm.standardSpend(
+    clvk.standardSpend(
       pk,
-      klvm.delegatedSpend([
-        klvm.createCoin(
+      clvk.delegatedSpend([
+        clvk.createCoin(
           eveDid.did.info.innerPuzzleHash(),
           1n,
-          klvm.alloc([p2PuzzleHash])
+          clvk.alloc([p2PuzzleHash]),
         ),
-      ])
-    )
+      ]),
+    ),
   );
 
   return new CreatedDid(
     eveDid.did.child(p2PuzzleHash, eveDid.did.info.metadata),
-    eveDid.parentConditions
+    eveDid.parentConditions,
   );
 }

@@ -3,7 +3,7 @@ use std::fmt::Debug;
 
 use chik_protocol::Bytes32;
 use chik_sha2::Sha256;
-use klvm_traits::{FromKlvm, ToKlvm};
+use clvk_traits::{FromClvk, ToClvk};
 
 const HASH_TREE_PREFIX: &[u8] = &[2];
 const HASH_LEAF_PREFIX: &[u8] = &[1];
@@ -17,18 +17,35 @@ enum BinaryTree<T> {
 /// A merkle tree implementation that can be used to prove the existence of a set of leaves.
 /// The proof format is compatible with standard Chik puzzles, such as `p2_1_of_n.clsp`.
 ///
+/// Leaves are hashed as `sha256(1 || leaf)` and branches as `sha256(2 || left || right)`, which
+/// matches how CLVK tree hashes are computed. The list of leaves is split in half recursively
+/// (with the extra leaf going to the left when the count is odd), so the tree is balanced.
+///
+/// Puzzles such as [`P2OneOfManyArgs`](crate::puzzles::P2OneOfManyArgs) and
+/// [`OneOfNArgs`](crate::puzzles::OneOfNArgs) curry in the [`root`](MerkleTree::root), and the
+/// spender reveals one leaf (usually a puzzle hash) along with its [`MerkleProof`].
+///
 /// ## Example
 ///
 /// ```rust
 /// # use chik_protocol::Bytes32;
-/// # use chik_sdk_types::MerkleTree;
+/// # use chik_sdk_types::{MerkleProof, MerkleTree};
 /// let leaves = vec![
 ///     Bytes32::new([1; 32]),
 ///     Bytes32::new([2; 32]),
 /// ];
 /// let merkle_tree = MerkleTree::new(&leaves);
 /// let root = merkle_tree.root();
-/// let proof = merkle_tree.proof(leaves[0]);
+///
+/// // The second leaf is on the right, so the first bit of the path is set,
+/// // and the proof contains the hash of the first leaf.
+/// let proof = merkle_tree.proof(leaves[1]).expect("the leaf is in the tree");
+/// assert_eq!(proof.path, 0b1);
+/// assert_eq!(proof.proof.len(), 1);
+///
+/// // Leaves that aren't in the tree don't have a proof.
+/// assert_eq!(merkle_tree.proof(Bytes32::new([3; 32])), None);
+/// # let _ = root;
 /// ```
 #[derive(Debug, Clone)]
 pub struct MerkleTree {
@@ -36,19 +53,45 @@ pub struct MerkleTree {
     proofs: HashMap<Bytes32, MerkleProof>,
 }
 
-/// A proof for a leaf in a merkle tree. This is a KLVM type that can be
+/// A proof for a leaf in a merkle tree. This is a CLVK type that can be
 /// passed in the solution of puzzles.
-#[derive(Debug, Clone, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+///
+/// It's encoded as `(path . proof)`, which is the format expected by `simplify_merkle_proof` in
+/// `merkle_utils.clib`.
+#[derive(Debug, Clone, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct MerkleProof {
+    /// A bitfield of which side the leaf's ancestors are on, starting from the leaf. Bit `i` is
+    /// set if the node `i` levels above the leaf is a right child.
     pub path: u32,
-    #[klvm(rest)]
+    /// The hashes of the sibling nodes needed to recompute the root, starting from the leaf.
+    #[clvk(rest)]
     pub proof: Vec<Bytes32>,
 }
 
 impl MerkleProof {
+    /// Creates a new [`MerkleProof`] from a path and list of sibling hashes.
     pub fn new(path: u32, proof: Vec<Bytes32>) -> Self {
         Self { path, proof }
+    }
+
+    /// Calculate the root committed by this proof and leaf. Returns `None` for
+    /// paths outside the proof depth or proofs exceeding the 32-bit path format.
+    pub fn root(&self, leaf: Bytes32) -> Option<Bytes32> {
+        if self.proof.len() > 32 || (self.proof.len() < 32 && self.path >> self.proof.len() != 0) {
+            return None;
+        }
+        let mut root = MerkleTree::sha256(&[HASH_LEAF_PREFIX, leaf.as_ref()]);
+        let mut path = self.path;
+        for sibling in &self.proof {
+            root = if path & 1 == 0 {
+                MerkleTree::sha256(&[HASH_TREE_PREFIX, root.as_ref(), sibling.as_ref()])
+            } else {
+                MerkleTree::sha256(&[HASH_TREE_PREFIX, sibling.as_ref(), root.as_ref()])
+            };
+            path >>= 1;
+        }
+        Some(root)
     }
 }
 
@@ -56,6 +99,9 @@ impl MerkleTree {
     /// Create a new merkle tree from a list of leaves. The tree will be
     /// built automatically up front, so it doesn't need to be recomputed
     /// when used later.
+    ///
+    /// The order of the leaves affects the root. An empty list of leaves has a root of all zeros.
+    /// If a leaf appears more than once, only the proof for its last occurrence is kept.
     pub fn new(leaves: &[Bytes32]) -> Self {
         if leaves.is_empty() {
             return Self {
@@ -74,6 +120,11 @@ impl MerkleTree {
         self.root
     }
 
+    /// Get the leaves of the merkle tree, without duplicates and in no particular order.
+    pub fn leaves(&self) -> Vec<Bytes32> {
+        self.proofs.keys().copied().collect()
+    }
+
     /// Get the proof for a given leaf, if it exists in the tree.
     pub fn proof(&self, leaf: Bytes32) -> Option<MerkleProof> {
         self.proofs.get(&leaf).cloned()
@@ -86,7 +137,10 @@ impl MerkleTree {
 
     fn sha256(args: &[&[u8]]) -> Bytes32 {
         let mut hasher = Sha256::new();
-        args.iter().for_each(|arg| hasher.update(arg));
+
+        for arg in args {
+            hasher.update(arg);
+        }
 
         Bytes32::from(hasher.finalize())
     }
@@ -209,5 +263,19 @@ mod tests {
         for (leaf, path, proof) in expected_proofs {
             assert_eq!(merkle_tree.proof(leaf), Some(MerkleProof::new(path, proof)));
         }
+    }
+
+    #[test]
+    fn proof_roots_validate_paths_and_depth() {
+        let tree = MerkleTree::new(&[[1; 32].into(), [2; 32].into(), [3; 32].into()]);
+        for leaf in tree.leaves() {
+            let proof = tree.proof(leaf).unwrap();
+            assert_eq!(proof.root(leaf), Some(tree.root()));
+        }
+        assert_eq!(MerkleProof::new(1, vec![]).root([1; 32].into()), None);
+        assert_eq!(
+            MerkleProof::new(0, vec![[0; 32].into(); 33]).root([1; 32].into()),
+            None
+        );
     }
 }

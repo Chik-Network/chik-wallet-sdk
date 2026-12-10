@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>ChikWalletSdk</RootNamespace>
+    <!-- The generated `ToString` methods on `Program` and `Mnemonic` intentionally hide `object.ToString` -->
+    <NoWarn>$(NoWarn);CS0114</NoWarn>
+
+    <PackageId>ChikWalletSdk</PackageId>
+    <Authors>Brandon Haggstrom</Authors>
+    <Description>An unofficial SDK for building Chik wallets.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/xch-dev/chik-wallet-sdk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/xch-dev/chik-wallet-sdk</RepositoryUrl>
+    <PackageTags>chik;wallet;blockchain;crypto</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../README.md" Pack="true" PackagePath="/" />
+
+    <!-- Native libraries for each platform, built and copied here by `generate.sh` -->
+    <None Include="runtimes/**/*" Pack="true" PackagePath="runtimes/" />
+
+    <!-- Also copy the current platform's library to the output, so it's found when referencing this project directly -->
+    <None Update="runtimes/$(NETCoreSdkRuntimeIdentifier)/native/*" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

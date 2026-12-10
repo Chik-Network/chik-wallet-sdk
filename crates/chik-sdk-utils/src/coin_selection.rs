@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 
 use chik_protocol::Coin;
 use indexmap::IndexSet;
-use rand::{Rng, SeedableRng};
+use rand::{Rng, RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use thiserror::Error;
 
@@ -13,21 +13,74 @@ pub enum CoinSelectionError {
     #[error("no spendable coins")]
     NoSpendableCoins,
 
-    /// There weren't enough coins to reach the amount.
+    /// There weren't enough coins to reach the amount. Contains the total amount of the
+    /// spendable coins.
     #[error("insufficient balance {0}")]
-    InsufficientBalance(u128),
+    InsufficientBalance(u64),
 
-    /// The selected coins exceeded the maximum.
+    /// Reaching the amount would require more than 500 coins.
     #[error("exceeded max coins")]
     ExceededMaxCoins,
 }
 
-/// Uses the knapsack algorithm to select coins.
+/// Selects a subset of `spendable_coins` whose total amount is at least `amount`.
+///
+/// Duplicate coins are only counted once. The selection is made in this order:
+///
+/// 1. A single coin whose amount is exactly `amount`.
+/// 2. All coins smaller than `amount`, if they add up to exactly `amount`.
+/// 3. The smallest single coin larger than `amount`, if the smaller coins don't add up
+///    to `amount`.
+/// 4. Otherwise, a knapsack search that tries to minimize the change, falling back to
+///    the largest coins until the amount is reached.
+///
+/// At most 500 coins are selected. The knapsack search uses a fixed seed, so the same
+/// input always gives the same result. The returned coins may add up to more than
+/// `amount`, in which case the caller should create a change coin for the difference.
+///
+/// # Errors
+///
+/// * [`CoinSelectionError::NoSpendableCoins`] if `spendable_coins` is empty.
+/// * [`CoinSelectionError::InsufficientBalance`] if the coins add up to less than `amount`.
+/// * [`CoinSelectionError::ExceededMaxCoins`] if more than 500 coins would be needed.
+///
+/// # Example
+///
+/// ```
+/// use chik_protocol::{Bytes32, Coin};
+/// use chik_sdk_utils::{CoinSelectionError, select_coins};
+///
+/// let coin = |amount| Coin::new(Bytes32::new([amount as u8; 32]), Bytes32::default(), amount);
+/// let coins = vec![coin(100), coin(200), coin(500)];
+///
+/// // No single coin or combination of smaller coins equals 400, so the smallest
+/// // coin that covers it is selected.
+/// assert_eq!(select_coins(coins.clone(), 400)?, vec![coin(500)]);
+///
+/// // The coins smaller than 300 add up to exactly 300.
+/// let mut selected = select_coins(coins.clone(), 300)?;
+/// selected.sort_by_key(|coin| coin.amount);
+/// assert_eq!(selected, vec![coin(100), coin(200)]);
+///
+/// assert_eq!(
+///     select_coins(coins, 1000),
+///     Err(CoinSelectionError::InsufficientBalance(800))
+/// );
+/// # Ok::<(), CoinSelectionError>(())
+/// ```
 pub fn select_coins(
-    mut spendable_coins: Vec<Coin>,
-    amount: u128,
+    spendable_coins: Vec<Coin>,
+    amount: u64,
 ) -> Result<Vec<Coin>, CoinSelectionError> {
+    let amount = u128::from(amount);
     let max_coins = 500;
+
+    // Duplicate coins can only be spent once, so they must not count towards the total.
+    let mut spendable_coins: Vec<Coin> = spendable_coins
+        .into_iter()
+        .collect::<IndexSet<_>>()
+        .into_iter()
+        .collect();
 
     // You cannot spend no coins.
     if spendable_coins.is_empty() {
@@ -40,7 +93,9 @@ pub fn select_coins(
         .fold(0u128, |acc, coin| acc + u128::from(coin.amount));
 
     if spendable_amount < amount {
-        return Err(CoinSelectionError::InsufficientBalance(spendable_amount));
+        return Err(CoinSelectionError::InsufficientBalance(
+            spendable_amount.try_into().expect("should fit"),
+        ));
     }
 
     // Sorts by amount, descending.
@@ -66,7 +121,7 @@ pub fn select_coins(
     }
 
     // Check for an exact match.
-    if smaller_sum == amount && smaller_coins.len() < max_coins && amount != 0 {
+    if smaller_sum == amount && smaller_coins.len() <= max_coins && amount != 0 {
         return Ok(smaller_coins.into_iter().collect());
     }
 
@@ -132,7 +187,35 @@ fn smallest_coin_above(coins: &[Coin], amount: u128) -> Option<Coin> {
     unreachable!();
 }
 
-/// Runs the knapsack algorithm on a set of coins, attempting to find an optimal set.
+/// Runs a randomized knapsack search for a set of coins that adds up to at least `amount`
+/// with as little excess as possible.
+///
+/// The search makes 1000 attempts. Each attempt first adds coins at random, then adds the
+/// remaining coins in order until the total exceeds `amount`. An exact match is returned as
+/// soon as it's found. Otherwise, the set with the smallest total that is above `amount` and
+/// below `max_amount` is returned. At most `max_coins` coins are selected in each attempt.
+///
+/// Returns [`None`] if no attempt found a total in that range. [`select_coins`] calls this
+/// with a seeded `rng` so that its result is deterministic.
+///
+/// # Example
+///
+/// ```
+/// use chik_protocol::{Bytes32, Coin};
+/// use chik_sdk_utils::knapsack_coin_algorithm;
+/// use rand::SeedableRng;
+/// use rand_chacha::ChaCha8Rng;
+///
+/// let coin = |amount| Coin::new(Bytes32::new([amount as u8; 32]), Bytes32::default(), amount);
+/// let coins = vec![coin(50), coin(40), coin(30), coin(20)];
+///
+/// let mut rng = ChaCha8Rng::seed_from_u64(0);
+/// let selected = knapsack_coin_algorithm(&mut rng, &coins, 70, u128::MAX, 500)
+///     .expect("a set of coins adds up to 70");
+///
+/// let total: u64 = selected.iter().map(|coin| coin.amount).sum();
+/// assert_eq!(total, 70);
+/// ```
 pub fn knapsack_coin_algorithm(
     rng: &mut impl Rng,
     spendable_coins: &[Coin],
@@ -154,19 +237,22 @@ pub fn knapsack_coin_algorithm(
             }
 
             for coin in spendable_coins {
-                let filter_first = pass != 0 || !rng.gen::<bool>();
+                let filter_first = pass != 0 || !rng.random::<bool>();
                 let filter_second = pass != 1 || selected_coins.contains(coin);
 
                 if filter_first && filter_second {
                     continue;
                 }
 
-                if selected_coins.len() > max_coins {
+                if selected_coins.len() >= max_coins {
                     break;
                 }
 
+                if !selected_coins.insert(*coin) {
+                    continue;
+                }
+
                 selected_sum += u128::from(coin.amount);
-                selected_coins.insert(*coin);
 
                 if selected_sum == amount {
                     return Some(selected_coins);
@@ -237,5 +323,61 @@ mod tests {
         // Even if the amount is zero, this should fail.
         let selected = select_coins(Vec::new(), 0);
         assert_eq!(selected, Err(CoinSelectionError::NoSpendableCoins));
+    }
+
+    fn unique_coin(index: u32, amount: u64) -> Coin {
+        let mut parent = [0; 32];
+        parent[..4].copy_from_slice(&index.to_be_bytes());
+        Coin::new(Bytes32::from(parent), Bytes32::from([0; 32]), amount)
+    }
+
+    #[test]
+    fn test_duplicate_coins() {
+        let a = unique_coin(0, 100);
+        let b = unique_coin(1, 1);
+
+        // The duplicate coin must not count towards the selected amount.
+        let selected = select_coins(vec![a, a, b], 150);
+        assert_eq!(selected, Err(CoinSelectionError::InsufficientBalance(101)));
+
+        let selected = select_coins(vec![a, a, b], 101).unwrap();
+        assert_eq!(selected, vec![a, b]);
+    }
+
+    #[test]
+    fn test_duplicate_coins_knapsack() {
+        let a = unique_coin(0, 100);
+        let b = unique_coin(1, 60);
+
+        // Knapsack must not count a duplicate coin twice.
+        let selected = knapsack_coin_algorithm(
+            &mut ChaCha8Rng::seed_from_u64(0),
+            &[a, a, b],
+            150,
+            u128::MAX,
+            500,
+        )
+        .unwrap();
+        let sum: u64 = selected.iter().map(|coin| coin.amount).sum();
+        assert!(sum >= 150);
+    }
+
+    #[test]
+    fn test_max_coins() {
+        let coins: Vec<Coin> = (0..600).map(|i| unique_coin(i, 1)).collect();
+
+        let selected = select_coins(coins.clone(), 500).unwrap();
+        assert_eq!(selected.len(), 500);
+
+        let selected = select_coins(coins, 501);
+        assert_eq!(selected, Err(CoinSelectionError::ExceededMaxCoins));
+    }
+
+    #[test]
+    fn test_max_coins_exact_match() {
+        // All smaller coins sum exactly to the amount, using exactly the max.
+        let coins: Vec<Coin> = (0..500).map(|i| unique_coin(i, 1)).collect();
+        let selected = select_coins(coins, 500).unwrap();
+        assert_eq!(selected.len(), 500);
     }
 }

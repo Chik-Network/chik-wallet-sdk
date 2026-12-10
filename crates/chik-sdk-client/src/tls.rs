@@ -7,7 +7,34 @@ use tokio_tungstenite::Connector;
 
 use crate::ClientError;
 
-/// Loads an SSL certificate, or creates it if it doesn't exist already.
+/// Loads a TLS certificate and private key from PEM files, or generates new ones if they
+/// can't be read.
+///
+/// If either file can't be read, a new certificate signed by the Chik CA is generated with
+/// [`ChikCertificate::generate`] and written to both paths, replacing any existing file.
+/// The contents of existing files aren't validated.
+///
+/// The certificate is used to build a [`Connector`](tokio_tungstenite::Connector) with
+/// `create_native_tls_connector` or `create_rustls_connector`.
+///
+/// # Example
+///
+/// ```
+/// use chik_sdk_client::load_ssl_cert;
+///
+/// let dir = std::env::temp_dir().join(format!("chik-sdk-client-doctest-{}", std::process::id()));
+/// std::fs::create_dir_all(&dir)?;
+/// let cert_path = dir.join("wallet.crt");
+/// let key_path = dir.join("wallet.key");
+/// let (cert_path, key_path) = (cert_path.to_str().unwrap(), key_path.to_str().unwrap());
+///
+/// // The first call generates a certificate, and later calls load the same one.
+/// let generated = load_ssl_cert(cert_path, key_path)?;
+/// let loaded = load_ssl_cert(cert_path, key_path)?;
+/// assert_eq!(generated.cert_pem, loaded.cert_pem);
+/// # std::fs::remove_dir_all(&dir)?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn load_ssl_cert(cert_path: &str, key_path: &str) -> Result<ChikCertificate, ClientError> {
     fs::read_to_string(cert_path)
         .and_then(|cert| {
@@ -24,7 +51,21 @@ pub fn load_ssl_cert(cert_path: &str, key_path: &str) -> Result<ChikCertificate,
         })
 }
 
-/// Creates a native-tls connector from a certificate.
+/// Creates a `native-tls` [`Connector`] that authenticates with the given client certificate.
+///
+/// The peer's certificate isn't verified, since full nodes use self-signed certificates.
+///
+/// # Example
+///
+/// ```
+/// use chik_sdk_client::create_native_tls_connector;
+/// use chik_ssl::ChikCertificate;
+///
+/// let cert = ChikCertificate::generate()?;
+/// let connector = create_native_tls_connector(&cert)?;
+/// # let _ = connector;
+/// # Ok::<(), chik_sdk_client::ClientError>(())
+/// ```
 #[cfg(feature = "native-tls")]
 pub fn create_native_tls_connector(cert: &ChikCertificate) -> Result<Connector, ClientError> {
     use native_tls::{Identity, TlsConnector};
@@ -38,17 +79,34 @@ pub fn create_native_tls_connector(cert: &ChikCertificate) -> Result<Connector, 
     Ok(Connector::NativeTls(tls_connector))
 }
 
-/// Creates a rustls connector from a certificate.
+/// Creates a `rustls` [`Connector`] that authenticates with the given client certificate.
+///
+/// The peer's certificate chain isn't verified, since full nodes use self-signed
+/// certificates, but the handshake signatures are still checked.
+///
+/// # Example
+///
+/// ```
+/// use chik_sdk_client::create_rustls_connector;
+/// use chik_ssl::ChikCertificate;
+///
+/// let cert = ChikCertificate::generate()?;
+/// let connector = create_rustls_connector(&cert)?;
+/// # let _ = connector;
+/// # Ok::<(), chik_sdk_client::ClientError>(())
+/// ```
 #[cfg(feature = "rustls")]
 pub fn create_rustls_connector(cert: &ChikCertificate) -> Result<Connector, ClientError> {
     use std::sync::Arc;
 
     use chik_ssl::CHIK_CA_CRT;
     use rustls::{
-        client::danger::HandshakeSignatureValid,
-        crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider},
-        pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime},
         ClientConfig, DigitallySignedStruct, RootCertStore,
+        client::danger::HandshakeSignatureValid,
+        crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature},
+        pki_types::{
+            CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime, pem::PemObject,
+        },
     };
 
     #[derive(Debug)]
@@ -102,14 +160,14 @@ pub fn create_rustls_connector(cert: &ChikCertificate) -> Result<Connector, Clie
     let mut root_cert_store = RootCertStore::empty();
 
     let ca: Vec<CertificateDer<'_>> =
-        rustls_pemfile::certs(&mut CHIK_CA_CRT.as_bytes()).collect::<Result<_, _>>()?;
+        CertificateDer::pem_slice_iter(CHIK_CA_CRT.as_bytes()).collect::<Result<_, _>>()?;
 
     root_cert_store.add(ca.into_iter().next().ok_or(ClientError::MissingCa)?)?;
 
     let cert_chain: Vec<CertificateDer<'_>> =
-        rustls_pemfile::certs(&mut cert.cert_pem.as_bytes()).collect::<Result<_, _>>()?;
+        CertificateDer::pem_slice_iter(cert.cert_pem.as_bytes()).collect::<Result<_, _>>()?;
 
-    let key = rustls_pemfile::pkcs8_private_keys(&mut cert.key_pem.as_bytes())
+    let key = PrivatePkcs8KeyDer::pem_slice_iter(cert.key_pem.as_bytes())
         .next()
         .ok_or(ClientError::MissingPkcs8Key)??;
 
@@ -124,4 +182,25 @@ pub fn create_rustls_connector(cert: &ChikCertificate) -> Result<Connector, Clie
         )));
 
     Ok(Connector::Rustls(Arc::new(config)))
+}
+
+#[cfg(all(test, any(feature = "native-tls", feature = "rustls")))]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "rustls")]
+    #[test]
+    fn test_create_rustls_connector() -> Result<(), ClientError> {
+        let cert = ChikCertificate::generate()?;
+        create_rustls_connector(&cert)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "native-tls")]
+    #[test]
+    fn test_create_native_tls_connector() -> Result<(), ClientError> {
+        let cert = ChikCertificate::generate()?;
+        create_native_tls_connector(&cert)?;
+        Ok(())
+    }
 }

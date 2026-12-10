@@ -1,19 +1,33 @@
 use std::borrow::Cow;
 
 use chik_bls::PublicKey;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{BLS_WITH_TAPROOT_MEMBER, BLS_WITH_TAPROOT_MEMBER_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS BLS taproot member puzzle, which approves a delegated puzzle
+/// hash with either a signature or a hidden puzzle.
+///
+/// If the solution doesn't include an original public key, it outputs an `AGG_SIG_ME` condition
+/// that requires `synthetic_key` to sign the delegated puzzle hash. Otherwise, the delegated puzzle
+/// is treated as the hidden puzzle, and it asserts that `synthetic_key` equals the original public
+/// key plus the key derived from the hash of the original public key and the delegated puzzle hash.
+/// In that case, no signature is required.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct BlsTaprootMember {
+    /// The synthetic public key, which is derived from the original public key and the hidden
+    /// puzzle hash.
     pub synthetic_key: PublicKey,
 }
 
 impl BlsTaprootMember {
+    /// Creates a new [`BlsTaprootMember`] from the synthetic public key.
     pub fn new(synthetic_key: PublicKey) -> Self {
         Self { synthetic_key }
     }
@@ -21,37 +35,28 @@ impl BlsTaprootMember {
 
 impl Mod for BlsTaprootMember {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&BLS_TAPROOT_MEMBER)
+        Cow::Borrowed(&BLS_WITH_TAPROOT_MEMBER)
     }
 
     fn mod_hash() -> TreeHash {
-        BLS_TAPROOT_MEMBER_HASH
+        BLS_WITH_TAPROOT_MEMBER_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The member solution for the MIPS BLS taproot member puzzle. See [`BlsTaprootMember`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct BlsTaprootMemberSolution {
+    /// The original public key, if the delegated puzzle is the hidden puzzle. Use [`None`] to
+    /// sign with the synthetic key instead.
     pub original_public_key: Option<PublicKey>,
 }
 
 impl BlsTaprootMemberSolution {
+    /// Creates a new [`BlsTaprootMemberSolution`] from the optional original public key.
     pub fn new(original_public_key: Option<PublicKey>) -> Self {
         Self {
             original_public_key,
         }
     }
 }
-
-pub const BLS_TAPROOT_MEMBER: [u8; 99] = hex!(
-    "
-    ff02ffff01ff02ffff03ff17ffff01ff02ffff03ffff09ff05ffff1dff17ffff
-    1effff0bff17ff0b80808080ff80ffff01ff088080ff0180ffff01ff04ffff04
-    ff02ffff04ff05ffff04ff0bff80808080ff808080ff0180ffff04ffff0132ff
-    018080
-    "
-);
-
-pub const BLS_TAPROOT_MEMBER_HASH: TreeHash = TreeHash::new(hex!(
-    "35d2ad31aaf0df91c965909e5112294c57a18354ee4a5aae80572080ec3b6842"
-));

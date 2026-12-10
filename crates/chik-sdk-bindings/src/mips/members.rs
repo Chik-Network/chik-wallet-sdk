@@ -1,19 +1,20 @@
 use binky::Result;
 use chik_bls::PublicKey;
 use chik_protocol::Bytes32;
-use chik_sdk_driver::{member_puzzle_hash, MofN};
+use chik_sdk_driver::{MofN, VAULT_FAST_FORWARD_MESSAGE_MODE, mips_puzzle_hash};
 use chik_sdk_types::{
-    puzzles::{
-        BlsMember, FixedPuzzleMember, K1Member, K1MemberPuzzleAssert, PasskeyMember,
-        PasskeyMemberPuzzleAssert, R1Member, R1MemberPuzzleAssert, SingletonMember,
-    },
     Mod,
+    puzzles::{
+        BlsMember, BlsMemberPuzzleAssert, FixedPuzzleMember, K1Member, K1MemberPuzzleAssert,
+        PasskeyMember, PasskeyMemberPuzzleAssert, R1Member, R1MemberPuzzleAssert, SingletonMember,
+        SingletonMemberWithMode,
+    },
 };
-use klvm_utils::TreeHash;
+use clvk_utils::TreeHash;
 
-use crate::{K1PublicKey, R1PublicKey};
+use crate::{K1PublicKey, R1PublicKey, eip712_member_inner_puzzle_hash};
 
-use super::{convert_restrictions, Restriction};
+use super::{Restriction, convert_restrictions};
 
 #[derive(Default, Clone)]
 pub struct MemberConfig {
@@ -53,7 +54,7 @@ impl MemberConfig {
 }
 
 fn member_hash(config: MemberConfig, inner_hash: TreeHash) -> Result<TreeHash> {
-    Ok(member_puzzle_hash(
+    Ok(mips_puzzle_hash(
         config.nonce.try_into().unwrap(),
         convert_restrictions(config.restrictions),
         inner_hash,
@@ -98,8 +99,19 @@ pub fn r1_member_hash(
     )
 }
 
-pub fn bls_member_hash(config: MemberConfig, public_key: PublicKey) -> Result<TreeHash> {
-    member_hash(config, BlsMember::new(public_key).curry_tree_hash())
+pub fn bls_member_hash(
+    config: MemberConfig,
+    public_key: PublicKey,
+    fast_forward: bool,
+) -> Result<TreeHash> {
+    member_hash(
+        config,
+        if fast_forward {
+            BlsMemberPuzzleAssert::new(public_key).curry_tree_hash()
+        } else {
+            BlsMember::new(public_key).curry_tree_hash()
+        },
+    )
 }
 
 pub fn passkey_member_hash(
@@ -117,14 +129,38 @@ pub fn passkey_member_hash(
     )
 }
 
-pub fn singleton_member_hash(config: MemberConfig, launcher_id: Bytes32) -> Result<TreeHash> {
-    member_hash(config, SingletonMember::new(launcher_id).curry_tree_hash())
+pub fn singleton_member_hash(
+    config: MemberConfig,
+    launcher_id: Bytes32,
+    fast_forward: bool,
+) -> Result<TreeHash> {
+    member_hash(
+        config,
+        if fast_forward {
+            SingletonMemberWithMode::new(launcher_id, VAULT_FAST_FORWARD_MESSAGE_MODE)
+                .curry_tree_hash()
+        } else {
+            SingletonMember::new(launcher_id).curry_tree_hash()
+        },
+    )
 }
 
 pub fn fixed_member_hash(config: MemberConfig, fixed_puzzle_hash: Bytes32) -> Result<TreeHash> {
     member_hash(
         config,
         FixedPuzzleMember::new(fixed_puzzle_hash).curry_tree_hash(),
+    )
+}
+
+/// MIPS member hash for an EIP-712-controlled secp256k1 key (CHIP-0037).
+pub fn eip712_member_hash(
+    config: MemberConfig,
+    genesis_challenge: Bytes32,
+    public_key: K1PublicKey,
+) -> Result<TreeHash> {
+    member_hash(
+        config,
+        eip712_member_inner_puzzle_hash(genesis_challenge, public_key)?,
     )
 }
 

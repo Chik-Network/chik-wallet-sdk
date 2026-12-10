@@ -1,20 +1,31 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
+use chik_puzzles::{SECP256K1_MEMBER_PUZZLE_ASSERT, SECP256K1_MEMBER_PUZZLE_ASSERT_HASH};
 use chik_secp::{K1PublicKey, K1Signature};
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS secp256k1 member puzzle that signs with the puzzle hash instead
+/// of the coin id.
+///
+/// The signature must be on the SHA-256 hash of the delegated puzzle hash followed by the coin's
+/// puzzle hash, and the puzzle outputs `ASSERT_MY_PUZZLE_HASH`. The signature can be reused for any
+/// coin with the same puzzle hash, so be aware of replays.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct K1MemberPuzzleAssert {
+    /// The secp256k1 public key that must sign.
     pub public_key: K1PublicKey,
 }
 
 impl K1MemberPuzzleAssert {
+    /// Creates a new [`K1MemberPuzzleAssert`] from the public key.
     pub fn new(public_key: K1PublicKey) -> Self {
         Self { public_key }
     }
@@ -22,22 +33,26 @@ impl K1MemberPuzzleAssert {
 
 impl Mod for K1MemberPuzzleAssert {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&K1_MEMBER_PUZZLE_ASSERT)
+        Cow::Borrowed(&SECP256K1_MEMBER_PUZZLE_ASSERT)
     }
 
     fn mod_hash() -> TreeHash {
-        K1_MEMBER_PUZZLE_ASSERT_HASH
+        SECP256K1_MEMBER_PUZZLE_ASSERT_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The member solution for [`K1MemberPuzzleAssert`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct K1MemberPuzzleAssertSolution {
+    /// The puzzle hash of the coin being spent.
     pub puzzle_hash: Bytes32,
+    /// The signature on the hash of the delegated puzzle hash and puzzle hash.
     pub signature: K1Signature,
 }
 
 impl K1MemberPuzzleAssertSolution {
+    /// Creates a new [`K1MemberPuzzleAssertSolution`] from the puzzle hash and signature.
     pub fn new(puzzle_hash: Bytes32, signature: K1Signature) -> Self {
         Self {
             puzzle_hash,
@@ -45,14 +60,3 @@ impl K1MemberPuzzleAssertSolution {
         }
     }
 }
-
-pub const K1_MEMBER_PUZZLE_ASSERT: [u8; 53] = hex!(
-    "
-    ff02ffff01ff04ffff04ff02ffff04ff17ff808080ffff8413d61f00ff05ffff
-    0bff0bff1780ff2f8080ffff04ffff0148ff018080
-    "
-);
-
-pub const K1_MEMBER_PUZZLE_ASSERT_HASH: TreeHash = TreeHash::new(hex!(
-    "67d591ffeb00571269d401f41a6a43ceb927b5087074ad4446ff22400a010e87"
-));

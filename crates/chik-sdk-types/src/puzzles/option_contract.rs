@@ -1,29 +1,46 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the option contract puzzle, which is the inner puzzle of an option
+/// singleton.
+///
+/// An option contract gives its owner the right to exercise an option on an underlying coin. The
+/// puzzle runs the inner puzzle (which decides who owns the option) and wraps every
+/// `CREATE_COIN` it outputs in another option contract layer with the same arguments.
+///
+/// Exercising the option means melting the singleton (a `CREATE_COIN` with the magic amount
+/// `-113`) and sending a message with mode `0b010_111` to the underlying coin, with
+/// `underlying_delegated_puzzle_hash` as the message. The puzzle fails if only one of the two
+/// is done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct OptionContractArgs<I> {
+    /// The mod hash of the option contract puzzle, which is [`OPTION_CONTRACT_HASH`].
     pub mod_hash: Bytes32,
+    /// The coin id of the underlying coin that the option is exercised on.
     pub underlying_coin_id: Bytes32,
+    /// The hash of the delegated puzzle the underlying coin is spent with when the option is
+    /// exercised.
     pub underlying_delegated_puzzle_hash: Bytes32,
+    /// The inner puzzle, which controls the option.
     pub inner_puzzle: I,
 }
 
 impl<I> OptionContractArgs<I> {
+    /// Creates new [`OptionContractArgs`], using [`OPTION_CONTRACT_HASH`] as the mod hash.
     pub fn new(
         underlying_coin_id: Bytes32,
         underlying_delegated_puzzle_hash: Bytes32,
         inner_puzzle: I,
     ) -> Self {
         Self {
-            mod_hash: OPTION_CONTRACT_PUZZLE_HASH.into(),
+            mod_hash: OPTION_CONTRACT_HASH.into(),
             underlying_coin_id,
             underlying_delegated_puzzle_hash,
             inner_puzzle,
@@ -31,13 +48,16 @@ impl<I> OptionContractArgs<I> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the option contract puzzle. See [`OptionContractArgs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct OptionContractSolution<I> {
+    /// The solution for the inner puzzle.
     pub inner_solution: I,
 }
 
 impl<I> OptionContractSolution<I> {
+    /// Creates a new [`OptionContractSolution`] from the inner solution.
     pub fn new(inner_solution: I) -> Self {
         Self { inner_solution }
     }
@@ -45,15 +65,16 @@ impl<I> OptionContractSolution<I> {
 
 impl<I> Mod for OptionContractArgs<I> {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&OPTION_CONTRACT_PUZZLE)
+        Cow::Borrowed(&OPTION_CONTRACT)
     }
 
     fn mod_hash() -> TreeHash {
-        OPTION_CONTRACT_PUZZLE_HASH
+        OPTION_CONTRACT_HASH
     }
 }
 
-pub const OPTION_CONTRACT_PUZZLE: [u8; 862] = hex!(
+/// The serialized CLVK bytecode of the option contract puzzle. See [`OptionContractArgs`].
+pub const OPTION_CONTRACT: [u8; 862] = hex!(
     "
     ff02ffff01ff02ff1effff04ff02ffff04ff05ffff04ff0bffff04ff17ffff04
     ffff02ff2fff5f80ffff01ff80ff8080808080808080ffff04ffff01ffffff33
@@ -85,6 +106,7 @@ pub const OPTION_CONTRACT_PUZZLE: [u8; 862] = hex!(
     "
 );
 
-pub const OPTION_CONTRACT_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
+/// The tree hash of [`OPTION_CONTRACT`].
+pub const OPTION_CONTRACT_HASH: TreeHash = TreeHash::new(hex!(
     "5a084d1786fc0fe43c30bc5fc0233cc1a791cfde3a25580a9ca4883878f0ba63"
 ));

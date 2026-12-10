@@ -1,12 +1,12 @@
 [package]
 name = "chik-sdk-types"
-version = "0.25.0"
-edition = "2021"
+version = "0.39.0"
+edition = "2024"
 license = "Apache-2.0"
 description = "Standard Chik types for things such as puzzle info and conditions."
 authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
-homepage = "https://github.com/Chik-Network/chik-wallet-sdk"
-repository = "https://github.com/Chik-Network/chik-wallet-sdk"
+homepage = "https://github.com/xch-dev/chik-wallet-sdk"
+repository = "https://github.com/xch-dev/chik-wallet-sdk"
 readme = { workspace = true }
 keywords = { workspace = true }
 categories = { workspace = true }
@@ -15,24 +15,35 @@ categories = { workspace = true }
 workspace = true
 
 [features]
+chip-0008 = []
+chip-0021 = []
+pooling = []
 chip-0035 = []
+chip-0037 = ["dep:sha3"]
+chip-0052 = []
+action-layer = []
+auction = ["action-layer"]
 
 [dependencies]
 chik-sdk-derive = { workspace = true }
 chik-bls = { workspace = true }
 chik-secp = { workspace = true }
-chik-protocol = { workspace = true }
+chik-protocol = { workspace = true, features = ["serde"] }
 chik-consensus = { workspace = true }
 chik-puzzle-types = { workspace = true }
 chik-puzzles = { workspace = true }
 chik-sha2 = { workspace = true }
-klvm-traits = { workspace = true, features = ["chik-secp"] }
-klvm-utils = { workspace = true }
-klvmr = { workspace = true }
+clvk-traits = { workspace = true, features = ["chik-secp"] }
+clvk-utils = { workspace = true }
+clvkr = { workspace = true }
 hex-literal = { workspace = true }
-once_cell = { workspace = true }
 thiserror = { workspace = true }
-klvm_tools_rs = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+chiklisp = { workspace = true }
+rue-compiler = { workspace = true }
+rue-options = { workspace = true }
+rue-lir = { workspace = true }
+sha3 = { workspace = true, optional = true }
 
 [dev-dependencies]
 hex = { workspace = true }

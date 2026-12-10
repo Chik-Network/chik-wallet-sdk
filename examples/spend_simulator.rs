@@ -1,10 +1,7 @@
-use chik_protocol::Coin;
-use chik_puzzle_types::Memos;
-use chik_sdk_driver::{SpendContext, StandardLayer};
-use chik_sdk_test::Simulator;
-use chik_sdk_types::Conditions;
+use anyhow::Result;
+use chik_wallet_sdk::prelude::*;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> Result<()> {
     // Create the simulator server and connect the peer client.
     let mut sim = Simulator::new();
 

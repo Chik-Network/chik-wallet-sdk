@@ -1,14 +1,24 @@
 #![allow(unused)]
 
+use std::sync::{Arc, Mutex};
+
 use binky::Result;
 use chik_bls::PublicKey;
 use chik_consensus::opcodes::{
     CREATE_COIN_ANNOUNCEMENT, CREATE_PUZZLE_ANNOUNCEMENT, RECEIVE_MESSAGE, SEND_MESSAGE,
 };
 use chik_protocol::Bytes32;
-use chik_sdk_driver as sdk;
+use chik_sdk_driver::{self as sdk, DriverError, SpendContext};
+use clvk_traits::FromClvk;
+use clvk_utils::TreeHash;
 
-use crate::{K1PublicKey, Klvm, Program, R1PublicKey};
+use crate::{Clvk, K1PublicKey, Program, R1PublicKey};
+
+type SharedContext = Arc<Mutex<SpendContext>>;
+
+fn to_u32(value: usize) -> Result<u32> {
+    Ok(u32::try_from(value).map_err(DriverError::from)?)
+}
 
 #[derive(Clone)]
 pub struct MipsMemo {
@@ -18,6 +28,18 @@ pub struct MipsMemo {
 impl From<MipsMemo> for sdk::MipsMemo {
     fn from(value: MipsMemo) -> Self {
         Self::new(value.inner_puzzle.into())
+    }
+}
+
+impl MipsMemo {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::MipsMemo) -> Result<Self> {
+        Ok(Self {
+            inner_puzzle: InnerPuzzleMemo::from_sdk(clvk, value.inner_puzzle)?,
+        })
+    }
+
+    pub fn inner_puzzle_hash(&self) -> Result<TreeHash> {
+        Ok(sdk::MipsMemo::from(self.clone()).inner_puzzle_hash())
     }
 }
 
@@ -38,6 +60,24 @@ impl From<InnerPuzzleMemo> for sdk::InnerPuzzleMemo {
     }
 }
 
+impl InnerPuzzleMemo {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::InnerPuzzleMemo) -> Result<Self> {
+        Ok(Self {
+            nonce: to_u32(value.nonce)?,
+            restrictions: value
+                .restrictions
+                .into_iter()
+                .map(|restriction| RestrictionMemo::from_sdk(clvk, restriction))
+                .collect::<Result<_>>()?,
+            kind: MemoKind::from_sdk(clvk, value.kind)?,
+        })
+    }
+
+    pub fn inner_puzzle_hash(&self, top_level: bool) -> Result<TreeHash> {
+        Ok(sdk::InnerPuzzleMemo::from(self.clone()).inner_puzzle_hash(top_level))
+    }
+}
+
 #[derive(Clone)]
 pub struct RestrictionMemo {
     pub member_condition_validator: bool,
@@ -46,33 +86,52 @@ pub struct RestrictionMemo {
 }
 
 impl RestrictionMemo {
-    pub fn force_1_of_2_restricted_variable(
-        klvm: Klvm,
-        left_side_subtree_hash: Bytes32,
-        nonce: u32,
-        member_validator_list_hash: Bytes32,
-        delegated_puzzle_validator_list_hash: Bytes32,
-    ) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
-        let restriction = sdk::RestrictionMemo::force_1_of_2_restricted_variable(
-            &mut ctx,
-            left_side_subtree_hash,
-            nonce.try_into().unwrap(),
-            member_validator_list_hash,
-            delegated_puzzle_validator_list_hash,
-        )?;
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::RestrictionMemo) -> Result<Self> {
         Ok(Self {
-            member_condition_validator: restriction.member_condition_validator,
-            puzzle_hash: restriction.puzzle_hash,
-            memo: Program(klvm.0.clone(), restriction.memo),
+            member_condition_validator: value.member_condition_validator,
+            puzzle_hash: value.puzzle_hash,
+            memo: Program(clvk.clone(), value.memo),
         })
     }
 
+    pub fn parse(&self, ctx: MipsMemoContext) -> Result<Option<ParsedRestriction>> {
+        let clvk = &self.memo.0;
+
+        let allocator = clvk.lock().unwrap();
+        let ctx = ctx.0.lock().unwrap();
+
+        let Some(parsed) = sdk::RestrictionMemo::from(self.clone()).parse(&allocator, &ctx) else {
+            return Ok(None);
+        };
+
+        Ok(Some(match parsed {
+            sdk::ParsedRestriction::Force1of2RestrictedVariable(..) => {
+                let memo =
+                    sdk::Force1of2RestrictedVariableMemo::from_clvk(&**allocator, self.memo.1)
+                        .map_err(DriverError::from)?;
+                ParsedRestriction::Force1of2RestrictedVariable(
+                    Force1of2RestrictedVariableMemo::from_sdk(clvk, memo)?,
+                )
+            }
+            sdk::ParsedRestriction::EnforceDelegatedPuzzleWrappers(_, wrappers) => {
+                ParsedRestriction::EnforceDelegatedPuzzleWrappers(
+                    wrappers
+                        .into_iter()
+                        .map(|wrapper| WrapperMemo::from_sdk(clvk, wrapper))
+                        .collect(),
+                )
+            }
+            sdk::ParsedRestriction::Timelock(timelock) => {
+                ParsedRestriction::Timelock(timelock.seconds)
+            }
+        }))
+    }
+
     pub fn enforce_delegated_puzzle_wrappers(
-        klvm: Klvm,
+        clvk: Clvk,
         wrapper_memos: Vec<WrapperMemo>,
     ) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+        let mut ctx = clvk.0.lock().unwrap();
         let restriction = sdk::RestrictionMemo::enforce_delegated_puzzle_wrappers(
             &mut ctx,
             &wrapper_memos
@@ -83,17 +142,17 @@ impl RestrictionMemo {
         Ok(Self {
             member_condition_validator: restriction.member_condition_validator,
             puzzle_hash: restriction.puzzle_hash,
-            memo: Program(klvm.0.clone(), restriction.memo),
+            memo: Program(clvk.0.clone(), restriction.memo),
         })
     }
 
-    pub fn timelock(klvm: Klvm, seconds: u64, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+    pub fn timelock(clvk: Clvk, seconds: u64, reveal: bool) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
         let restriction = sdk::RestrictionMemo::timelock(&mut ctx, seconds, reveal)?;
         Ok(Self {
             member_condition_validator: restriction.member_condition_validator,
             puzzle_hash: restriction.puzzle_hash,
-            memo: Program(klvm.0.clone(), restriction.memo),
+            memo: Program(clvk.0.clone(), restriction.memo),
         })
     }
 }
@@ -115,55 +174,118 @@ pub struct WrapperMemo {
 }
 
 impl WrapperMemo {
-    pub fn prevent_vault_side_effects(klvm: Klvm, reveal: bool) -> Result<Vec<Self>> {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::WrapperMemo) -> Self {
+        Self {
+            puzzle_hash: value.puzzle_hash,
+            memo: Program(clvk.clone(), value.memo),
+        }
+    }
+
+    pub fn parse(&self, ctx: MipsMemoContext) -> Result<Option<ParsedWrapper>> {
+        let clvk = &self.memo.0;
+
+        let allocator = clvk.lock().unwrap();
+        let ctx = ctx.0.lock().unwrap();
+
+        let Some(parsed) = sdk::WrapperMemo::from(self.clone()).parse(&allocator, &ctx) else {
+            return Ok(None);
+        };
+
+        Ok(Some(match parsed {
+            sdk::ParsedWrapper::ForceAssertCoinAnnouncement => ParsedWrapper::ForceCoinAnnouncement,
+            sdk::ParsedWrapper::ForceCoinMessage => ParsedWrapper::ForceCoinMessage,
+            sdk::ParsedWrapper::ForceSingletonRecreation => ParsedWrapper::ForceSingletonRecreation,
+            sdk::ParsedWrapper::PreventConditionOpcode(wrapper) => {
+                ParsedWrapper::PreventConditionOpcode(wrapper.condition_opcode)
+            }
+            sdk::ParsedWrapper::PreventMultipleCreateCoins => {
+                ParsedWrapper::PreventMultipleCreateCoins
+            }
+            sdk::ParsedWrapper::Timelock(wrapper) => ParsedWrapper::Timelock(wrapper.seconds),
+            sdk::ParsedWrapper::Force1of2RestrictedVariable(..) => {
+                let memo =
+                    sdk::Force1of2RestrictedVariableMemo::from_clvk(&**allocator, self.memo.1)
+                        .map_err(DriverError::from)?;
+                ParsedWrapper::Force1of2RestrictedVariable(
+                    Force1of2RestrictedVariableMemo::from_sdk(clvk, memo)?,
+                )
+            }
+        }))
+    }
+
+    pub fn force_1_of_2_restricted_variable(
+        clvk: Clvk,
+        left_side_subtree_hash: Bytes32,
+        nonce: u32,
+        restrictions: Vec<RestrictionMemo>,
+    ) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
+        let wrapper = sdk::WrapperMemo::force_1_of_2_restricted_variable(
+            &mut ctx,
+            left_side_subtree_hash,
+            nonce.try_into().unwrap(),
+            restrictions.into_iter().map(Into::into).collect(),
+        )?;
+        Ok(Self::from_sdk(&clvk.0, wrapper))
+    }
+
+    pub fn prevent_vault_side_effects(clvk: Clvk, reveal: bool) -> Result<Vec<Self>> {
         Ok(vec![
-            Self::prevent_condition_opcode(klvm.clone(), CREATE_COIN_ANNOUNCEMENT, reveal)?,
-            Self::prevent_condition_opcode(klvm.clone(), CREATE_PUZZLE_ANNOUNCEMENT, reveal)?,
-            Self::prevent_condition_opcode(klvm.clone(), SEND_MESSAGE, reveal)?,
-            Self::prevent_condition_opcode(klvm.clone(), RECEIVE_MESSAGE, reveal)?,
-            Self::prevent_multiple_create_coins(klvm)?,
+            Self::prevent_condition_opcode(clvk.clone(), CREATE_COIN_ANNOUNCEMENT, reveal)?,
+            Self::prevent_condition_opcode(clvk.clone(), CREATE_PUZZLE_ANNOUNCEMENT, reveal)?,
+            Self::prevent_condition_opcode(clvk.clone(), SEND_MESSAGE, reveal)?,
+            Self::prevent_condition_opcode(clvk.clone(), RECEIVE_MESSAGE, reveal)?,
+            Self::prevent_multiple_create_coins(clvk)?,
         ])
     }
 
-    pub fn force_coin_announcement(klvm: Klvm) -> Result<Self> {
-        let wrapper = sdk::WrapperMemo::force_coin_message();
+    pub fn force_coin_announcement(clvk: Clvk) -> Result<Self> {
+        let wrapper = sdk::WrapperMemo::force_assert_coin_announcement();
         Ok(Self {
             puzzle_hash: wrapper.puzzle_hash,
-            memo: Program(klvm.0.clone(), wrapper.memo),
+            memo: Program(clvk.0.clone(), wrapper.memo),
         })
     }
 
-    pub fn force_coin_message(klvm: Klvm) -> Result<Self> {
+    pub fn force_coin_message(clvk: Clvk) -> Result<Self> {
         let wrapper = sdk::WrapperMemo::force_coin_message();
         Ok(Self {
             puzzle_hash: wrapper.puzzle_hash,
-            memo: Program(klvm.0.clone(), wrapper.memo),
+            memo: Program(clvk.0.clone(), wrapper.memo),
         })
     }
 
-    pub fn prevent_multiple_create_coins(klvm: Klvm) -> Result<Self> {
+    pub fn prevent_multiple_create_coins(clvk: Clvk) -> Result<Self> {
         let wrapper = sdk::WrapperMemo::prevent_multiple_create_coins();
         Ok(Self {
             puzzle_hash: wrapper.puzzle_hash,
-            memo: Program(klvm.0.clone(), wrapper.memo),
+            memo: Program(clvk.0.clone(), wrapper.memo),
         })
     }
 
-    pub fn timelock(klvm: Klvm, seconds: u64, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+    pub fn force_singleton_recreation(clvk: Clvk) -> Result<Self> {
+        let wrapper = sdk::WrapperMemo::force_singleton_recreation();
+        Ok(Self {
+            puzzle_hash: wrapper.puzzle_hash,
+            memo: Program(clvk.0.clone(), wrapper.memo),
+        })
+    }
+
+    pub fn timelock(clvk: Clvk, seconds: u64, reveal: bool) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
         let wrapper = sdk::WrapperMemo::timelock(&mut ctx, seconds, reveal)?;
         Ok(Self {
             puzzle_hash: wrapper.puzzle_hash,
-            memo: Program(klvm.0.clone(), wrapper.memo),
+            memo: Program(clvk.0.clone(), wrapper.memo),
         })
     }
 
-    pub fn prevent_condition_opcode(klvm: Klvm, opcode: u16, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+    pub fn prevent_condition_opcode(clvk: Clvk, opcode: u16, reveal: bool) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
         let wrapper = sdk::WrapperMemo::prevent_condition_opcode(&mut ctx, opcode, reveal)?;
         Ok(Self {
             puzzle_hash: wrapper.puzzle_hash,
-            memo: Program(klvm.0.clone(), wrapper.memo),
+            memo: Program(clvk.0.clone(), wrapper.memo),
         })
     }
 }
@@ -178,8 +300,24 @@ impl From<WrapperMemo> for sdk::WrapperMemo {
 pub struct Force1of2RestrictedVariableMemo {
     pub left_side_subtree_hash: Bytes32,
     pub nonce: u32,
-    pub member_validator_list_hash: Bytes32,
-    pub delegated_puzzle_validator_list_hash: Bytes32,
+    pub restrictions: Vec<RestrictionMemo>,
+}
+
+impl Force1of2RestrictedVariableMemo {
+    pub(crate) fn from_sdk(
+        clvk: &SharedContext,
+        value: sdk::Force1of2RestrictedVariableMemo,
+    ) -> Result<Self> {
+        Ok(Self {
+            left_side_subtree_hash: value.left_side_subtree_hash,
+            nonce: to_u32(value.nonce)?,
+            restrictions: value
+                .restrictions
+                .into_iter()
+                .map(|restriction| RestrictionMemo::from_sdk(clvk, restriction))
+                .collect::<Result<_>>()?,
+        })
+    }
 }
 
 impl From<Force1of2RestrictedVariableMemo> for sdk::Force1of2RestrictedVariableMemo {
@@ -187,8 +325,7 @@ impl From<Force1of2RestrictedVariableMemo> for sdk::Force1of2RestrictedVariableM
         Self::new(
             value.left_side_subtree_hash,
             value.nonce.try_into().unwrap(),
-            value.member_validator_list_hash,
-            value.delegated_puzzle_validator_list_hash,
+            value.restrictions.into_iter().map(Into::into).collect(),
         )
     }
 }
@@ -199,6 +336,13 @@ pub enum MemoKind {
 }
 
 impl MemoKind {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::MemoKind) -> Result<Self> {
+        Ok(match value {
+            sdk::MemoKind::Member(member) => Self::Member(MemberMemo::from_sdk(clvk, member)),
+            sdk::MemoKind::MofN(m_of_n) => Self::MofN(MofNMemo::from_sdk(clvk, m_of_n)?),
+        })
+    }
+
     pub fn member(member: MemberMemo) -> Result<Self> {
         Ok(Self::Member(member))
     }
@@ -222,6 +366,10 @@ impl MemoKind {
             Ok(None)
         }
     }
+
+    pub fn inner_puzzle_hash(&self) -> Result<TreeHash> {
+        Ok(sdk::MemoKind::from(self.clone()).inner_puzzle_hash())
+    }
 }
 
 impl From<MemoKind> for sdk::MemoKind {
@@ -240,72 +388,100 @@ pub struct MemberMemo {
 }
 
 impl MemberMemo {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::MemberMemo) -> Self {
+        Self {
+            puzzle_hash: value.puzzle_hash,
+            memo: Program(clvk.clone(), value.memo),
+        }
+    }
+
+    pub fn parse(&self, ctx: MipsMemoContext) -> Result<Option<ParsedMember>> {
+        let parsed = {
+            let allocator = self.memo.0.lock().unwrap();
+            let ctx = ctx.0.lock().unwrap();
+            sdk::MemberMemo::from(self.clone()).parse(&allocator, &ctx)
+        };
+
+        Ok(parsed.map(|parsed| ParsedMember::from_sdk(&self.memo.0, parsed)))
+    }
+
     pub fn k1(
-        klvm: Klvm,
+        clvk: Clvk,
         public_key: K1PublicKey,
         fast_forward: bool,
         reveal: bool,
     ) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+        let mut ctx = clvk.0.lock().unwrap();
         let memo = sdk::MemberMemo::k1(&mut ctx, public_key.0, fast_forward, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 
     pub fn r1(
-        klvm: Klvm,
+        clvk: Clvk,
         public_key: R1PublicKey,
         fast_forward: bool,
         reveal: bool,
     ) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+        let mut ctx = clvk.0.lock().unwrap();
         let memo = sdk::MemberMemo::r1(&mut ctx, public_key.0, fast_forward, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 
-    pub fn bls(klvm: Klvm, public_key: PublicKey, taproot: bool, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
-        let memo = sdk::MemberMemo::bls(&mut ctx, public_key, taproot, reveal)?;
+    pub fn bls(
+        clvk: Clvk,
+        public_key: PublicKey,
+        fast_forward: bool,
+        taproot: bool,
+        reveal: bool,
+    ) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
+        let memo = sdk::MemberMemo::bls(&mut ctx, public_key, fast_forward, taproot, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 
     pub fn passkey(
-        klvm: Klvm,
+        clvk: Clvk,
         public_key: R1PublicKey,
         fast_forward: bool,
         reveal: bool,
     ) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+        let mut ctx = clvk.0.lock().unwrap();
         let memo = sdk::MemberMemo::passkey(&mut ctx, public_key.0, fast_forward, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 
-    pub fn singleton(klvm: Klvm, launcher_id: Bytes32, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
-        let memo = sdk::MemberMemo::singleton(&mut ctx, launcher_id, reveal)?;
+    pub fn singleton(
+        clvk: Clvk,
+        launcher_id: Bytes32,
+        fast_forward: bool,
+        reveal: bool,
+    ) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
+        let memo = sdk::MemberMemo::singleton(&mut ctx, launcher_id, fast_forward, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 
-    pub fn fixed_puzzle(klvm: Klvm, puzzle_hash: Bytes32, reveal: bool) -> Result<Self> {
-        let mut ctx = klvm.0.lock().unwrap();
+    pub fn fixed_puzzle(clvk: Clvk, puzzle_hash: Bytes32, reveal: bool) -> Result<Self> {
+        let mut ctx = clvk.0.lock().unwrap();
         let memo = sdk::MemberMemo::fixed_puzzle(&mut ctx, puzzle_hash, reveal)?;
         Ok(Self {
             puzzle_hash: memo.puzzle_hash,
-            memo: Program(klvm.0.clone(), memo.memo),
+            memo: Program(clvk.0.clone(), memo.memo),
         })
     }
 }
@@ -328,5 +504,319 @@ impl From<MofNMemo> for sdk::MofNMemo {
             value.required.try_into().unwrap(),
             value.items.into_iter().map(Into::into).collect(),
         )
+    }
+}
+
+impl MofNMemo {
+    pub(crate) fn from_sdk(clvk: &SharedContext, value: sdk::MofNMemo) -> Result<Self> {
+        Ok(Self {
+            required: to_u32(value.required)?,
+            items: value
+                .items
+                .into_iter()
+                .map(|item| InnerPuzzleMemo::from_sdk(clvk, item))
+                .collect::<Result<_>>()?,
+        })
+    }
+
+    pub fn inner_puzzle_hash(&self) -> Result<TreeHash> {
+        Ok(sdk::MofNMemo::from(self.clone()).inner_puzzle_hash())
+    }
+}
+
+#[derive(Clone)]
+pub struct MipsMemoContext(Arc<Mutex<sdk::MipsMemoContext>>);
+
+impl MipsMemoContext {
+    pub fn new() -> Result<Self> {
+        Ok(Self(Arc::new(Mutex::new(sdk::MipsMemoContext::default()))))
+    }
+
+    pub fn add_k1(&self, public_key: K1PublicKey) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.k1.push(public_key.0);
+        Ok(())
+    }
+
+    pub fn add_r1(&self, public_key: R1PublicKey) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.r1.push(public_key.0);
+        Ok(())
+    }
+
+    pub fn add_bls(&self, public_key: PublicKey) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.bls.push(public_key);
+        Ok(())
+    }
+
+    pub fn add_hash(&self, hash: Bytes32) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.hashes.push(hash);
+        Ok(())
+    }
+
+    pub fn add_timelock(&self, timelock: u64) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.timelocks.push(timelock);
+        Ok(())
+    }
+
+    pub fn add_opcode(&self, opcode: u16) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.opcodes.push(opcode);
+        Ok(())
+    }
+
+    pub fn add_singleton_mode(&self, mode: u8) -> Result<()> {
+        let mut ctx = self.0.lock().unwrap();
+        ctx.singleton_modes.push(mode);
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub enum ParsedMember {
+    K1 {
+        public_key: K1PublicKey,
+        fast_forward: bool,
+    },
+    R1 {
+        public_key: R1PublicKey,
+        fast_forward: bool,
+    },
+    Bls {
+        public_key: PublicKey,
+        fast_forward: bool,
+    },
+    BlsTaproot {
+        synthetic_key: PublicKey,
+        fast_forward: bool,
+    },
+    Passkey {
+        public_key: R1PublicKey,
+        fast_forward: bool,
+    },
+    Singleton {
+        launcher_id: Bytes32,
+        mode: Option<u8>,
+    },
+    FixedPuzzle(Bytes32),
+    Custom(Program),
+}
+
+impl ParsedMember {
+    fn from_sdk(clvk: &SharedContext, value: sdk::ParsedMember) -> Self {
+        match value {
+            sdk::ParsedMember::K1(member) => Self::K1 {
+                public_key: K1PublicKey(member.public_key),
+                fast_forward: false,
+            },
+            sdk::ParsedMember::K1PuzzleAssert(member) => Self::K1 {
+                public_key: K1PublicKey(member.public_key),
+                fast_forward: true,
+            },
+            sdk::ParsedMember::R1(member) => Self::R1 {
+                public_key: R1PublicKey(member.public_key),
+                fast_forward: false,
+            },
+            sdk::ParsedMember::R1PuzzleAssert(member) => Self::R1 {
+                public_key: R1PublicKey(member.public_key),
+                fast_forward: true,
+            },
+            sdk::ParsedMember::Bls(member) => Self::Bls {
+                public_key: member.public_key,
+                fast_forward: false,
+            },
+            sdk::ParsedMember::BlsPuzzleAssert(member) => Self::Bls {
+                public_key: member.public_key,
+                fast_forward: true,
+            },
+            sdk::ParsedMember::BlsTaproot(member) => Self::BlsTaproot {
+                synthetic_key: member.synthetic_key,
+                fast_forward: false,
+            },
+            sdk::ParsedMember::BlsTaprootPuzzleAssert(member) => Self::BlsTaproot {
+                synthetic_key: member.synthetic_key,
+                fast_forward: true,
+            },
+            sdk::ParsedMember::Passkey(member) => Self::Passkey {
+                public_key: R1PublicKey(member.public_key),
+                fast_forward: false,
+            },
+            sdk::ParsedMember::PasskeyPuzzleAssert(member) => Self::Passkey {
+                public_key: R1PublicKey(member.public_key),
+                fast_forward: true,
+            },
+            sdk::ParsedMember::Singleton(member) => Self::Singleton {
+                launcher_id: member.singleton_struct.launcher_id,
+                mode: None,
+            },
+            sdk::ParsedMember::SingletonWithMode(member) => Self::Singleton {
+                launcher_id: member.singleton_struct.launcher_id,
+                mode: Some(member.mode),
+            },
+            sdk::ParsedMember::FixedPuzzle(member) => Self::FixedPuzzle(member.fixed_puzzle_hash),
+            sdk::ParsedMember::Custom(puzzle) => Self::Custom(Program(clvk.clone(), puzzle)),
+        }
+    }
+
+    pub fn as_k1(&self) -> Result<Option<K1PublicKey>> {
+        match self {
+            Self::K1 { public_key, .. } => Ok(Some(*public_key)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_r1(&self) -> Result<Option<R1PublicKey>> {
+        match self {
+            Self::R1 { public_key, .. } => Ok(Some(*public_key)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_bls(&self) -> Result<Option<PublicKey>> {
+        match self {
+            Self::Bls { public_key, .. } => Ok(Some(*public_key)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_bls_taproot(&self) -> Result<Option<PublicKey>> {
+        match self {
+            Self::BlsTaproot { synthetic_key, .. } => Ok(Some(*synthetic_key)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_passkey(&self) -> Result<Option<R1PublicKey>> {
+        match self {
+            Self::Passkey { public_key, .. } => Ok(Some(*public_key)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_singleton(&self) -> Result<Option<Bytes32>> {
+        match self {
+            Self::Singleton { launcher_id, .. } => Ok(Some(*launcher_id)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn singleton_mode(&self) -> Result<Option<u8>> {
+        match self {
+            Self::Singleton { mode, .. } => Ok(*mode),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_fixed_puzzle(&self) -> Result<Option<Bytes32>> {
+        match self {
+            Self::FixedPuzzle(puzzle_hash) => Ok(Some(*puzzle_hash)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_custom(&self) -> Result<Option<Program>> {
+        match self {
+            Self::Custom(puzzle) => Ok(Some(puzzle.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn fast_forward(&self) -> Result<bool> {
+        Ok(match self {
+            Self::K1 { fast_forward, .. }
+            | Self::R1 { fast_forward, .. }
+            | Self::Bls { fast_forward, .. }
+            | Self::BlsTaproot { fast_forward, .. }
+            | Self::Passkey { fast_forward, .. } => *fast_forward,
+            Self::Singleton { mode, .. } => *mode == Some(sdk::VAULT_FAST_FORWARD_MESSAGE_MODE),
+            Self::FixedPuzzle(_) | Self::Custom(_) => false,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub enum ParsedRestriction {
+    Force1of2RestrictedVariable(Force1of2RestrictedVariableMemo),
+    EnforceDelegatedPuzzleWrappers(Vec<WrapperMemo>),
+    Timelock(u64),
+}
+
+impl ParsedRestriction {
+    pub fn as_force_1_of_2_restricted_variable(
+        &self,
+    ) -> Result<Option<Force1of2RestrictedVariableMemo>> {
+        match self {
+            Self::Force1of2RestrictedVariable(memo) => Ok(Some(memo.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_enforce_delegated_puzzle_wrappers(&self) -> Result<Option<Vec<WrapperMemo>>> {
+        match self {
+            Self::EnforceDelegatedPuzzleWrappers(wrappers) => Ok(Some(wrappers.clone())),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_timelock(&self) -> Result<Option<u64>> {
+        match self {
+            Self::Timelock(seconds) => Ok(Some(*seconds)),
+            _ => Ok(None),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum ParsedWrapper {
+    ForceCoinAnnouncement,
+    ForceCoinMessage,
+    ForceSingletonRecreation,
+    PreventConditionOpcode(u16),
+    PreventMultipleCreateCoins,
+    Timelock(u64),
+    Force1of2RestrictedVariable(Force1of2RestrictedVariableMemo),
+}
+
+impl ParsedWrapper {
+    pub fn is_force_coin_announcement(&self) -> Result<bool> {
+        Ok(matches!(self, Self::ForceCoinAnnouncement))
+    }
+
+    pub fn is_force_coin_message(&self) -> Result<bool> {
+        Ok(matches!(self, Self::ForceCoinMessage))
+    }
+
+    pub fn is_force_singleton_recreation(&self) -> Result<bool> {
+        Ok(matches!(self, Self::ForceSingletonRecreation))
+    }
+
+    pub fn as_prevent_condition_opcode(&self) -> Result<Option<u16>> {
+        match self {
+            Self::PreventConditionOpcode(opcode) => Ok(Some(*opcode)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn is_prevent_multiple_create_coins(&self) -> Result<bool> {
+        Ok(matches!(self, Self::PreventMultipleCreateCoins))
+    }
+
+    pub fn as_timelock(&self) -> Result<Option<u64>> {
+        match self {
+            Self::Timelock(seconds) => Ok(Some(*seconds)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_force_1_of_2_restricted_variable(
+        &self,
+    ) -> Result<Option<Force1of2RestrictedVariableMemo>> {
+        match self {
+            Self::Force1of2RestrictedVariable(memo) => Ok(Some(memo.clone())),
+            _ => Ok(None),
+        }
     }
 }

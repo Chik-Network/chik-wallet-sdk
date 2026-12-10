@@ -1,18 +1,21 @@
 use chik_protocol::{Bytes32, Coin};
 use chik_puzzle_types::{
-    singleton::{SingletonArgs, SingletonSolution, SingletonStruct},
     LineageProof,
+    singleton::{SingletonArgs, SingletonSolution, SingletonStruct},
 };
 use chik_puzzles::{SINGLETON_LAUNCHER_HASH, SINGLETON_TOP_LAYER_V1_1_HASH};
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
 /// The singleton [`Layer`] enforces uniqueness on a coin, which is identified by the launcher id.
 /// It contains an inner puzzle layer, which determines the actual behavior of the coin.
-/// Only one singleton can be created when the coin is spent, preserving the lineage of the asset.
+/// When the coin is spent, it must create exactly one child with an odd amount, which is wrapped
+/// in the same singleton layer. This preserves the lineage of the asset. Alternatively, the
+/// singleton can be melted by outputting a `CREATE_COIN` with an amount of `-113` instead, which
+/// is removed from the output.
 ///
 /// Examples of singletons include:
 /// * [`DidLayer`](crate::DidLayer) for Decentralized Identifiers (DIDs).
@@ -28,6 +31,7 @@ pub struct SingletonLayer<I> {
 }
 
 impl<I> SingletonLayer<I> {
+    /// Creates a [`SingletonLayer`] for the launcher id around the inner puzzle.
     pub fn new(launcher_id: Bytes32, inner_puzzle: I) -> Self {
         Self {
             launcher_id,
@@ -51,7 +55,7 @@ where
             return Ok(None);
         }
 
-        let args = SingletonArgs::<NodePtr>::from_klvm(allocator, puzzle.args)?;
+        let args = SingletonArgs::<NodePtr>::from_clvk(allocator, puzzle.args)?;
 
         if args.singleton_struct.mod_hash != SINGLETON_TOP_LAYER_V1_1_HASH.into()
             || args.singleton_struct.launcher_puzzle_hash != SINGLETON_LAUNCHER_HASH.into()
@@ -75,7 +79,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        let solution = SingletonSolution::<NodePtr>::from_klvm(allocator, solution)?;
+        let solution = SingletonSolution::<NodePtr>::from_clvk(allocator, solution)?;
         let inner_solution = I::parse_solution(allocator, solution.inner_solution)?;
         Ok(SingletonSolution {
             lineage_proof: solution.lineage_proof,

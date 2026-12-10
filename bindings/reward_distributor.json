@@ -1,0 +1,781 @@
+{
+  "RewardDistributorType": {
+    "type": "class",
+    "methods": {
+      "managed": {
+        "type": "static",
+        "args": {
+          "manager_singleton_launcher_id": "Bytes32"
+        },
+        "return": "RewardDistributorType"
+      },
+      "nft_collection": {
+        "type": "static",
+        "args": {
+          "collection_did_launcher_id": "Bytes32"
+        },
+        "return": "RewardDistributorType"
+      },
+      "curated_nft": {
+        "type": "static",
+        "args": {
+          "store_launcher_id": "Bytes32",
+          "refreshable": "bool"
+        },
+        "return": "RewardDistributorType"
+      },
+      "cat": {
+        "type": "static",
+        "args": {
+          "asset_id": "Bytes32",
+          "hidden_puzzle_hash": "Option<Bytes32>"
+        },
+        "return": "RewardDistributorType"
+      }
+    }
+  },
+  "RewardDistributorConstants": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "launcher_id": "Bytes32",
+      "fee_payout_puzzle_hash": "Bytes32",
+      "epoch_seconds": "u64",
+      "precision": "u64",
+      "max_seconds_offset": "u64",
+      "payout_threshold": "u64",
+      "require_payout_approval": "bool",
+      "fee_bps": "u64",
+      "withdrawal_share_bps": "u64",
+      "reserve_asset_id": "Bytes32",
+      "reserve_inner_puzzle_hash": "Bytes32",
+      "reserve_full_puzzle_hash": "Bytes32"
+    },
+    "methods": {
+      "without_launcher_id": {
+        "type": "factory",
+        "args": {
+          "reward_distributor_type": "RewardDistributorType",
+          "fee_payout_puzzle_hash": "Bytes32",
+          "epoch_seconds": "u64",
+          "precision": "u64",
+          "max_seconds_offset": "u64",
+          "payout_threshold": "u64",
+          "require_payout_approval": "bool",
+          "fee_bps": "u64",
+          "withdrawal_share_bps": "u64",
+          "reserve_asset_id": "Bytes32"
+        }
+      },
+      "with_launcher_id": {
+        "args": {
+          "launcher_id": "Bytes32"
+        },
+        "return": "RewardDistributorConstants"
+      },
+      "reward_distributor_type": {
+        "return": "RewardDistributorType"
+      }
+    }
+  },
+  "RoundRewardInfo": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "cumulative_payout": "u128",
+      "remaining_rewards": "u128"
+    }
+  },
+  "RoundTimeInfo": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "last_update": "u64",
+      "epoch_end": "u64"
+    }
+  },
+  "RewardDistributorState": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "total_reserves": "u64",
+      "active_shares": "u64",
+      "round_reward_info": "RoundRewardInfo",
+      "round_time_info": "RoundTimeInfo"
+    },
+    "methods": {
+      "initial": {
+        "type": "factory",
+        "args": {
+          "first_epoch_start": "u64"
+        }
+      }
+    }
+  },
+  "RewardDistributorStateTransition": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "old_state": "RewardDistributorState",
+      "new_state": "RewardDistributorState"
+    }
+  },
+  "RewardDistributorNftStakeEntry": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "launcher_id": "Bytes32",
+      "shares": "u64"
+    }
+  },
+  "RewardDistributorAddEntryActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "created_entry_slot": "RewardDistributorEntrySlotValue",
+      "manager_singleton_inner_puzzle_hash": "Bytes32",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorRemoveEntryActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_entry_slot": "RewardDistributorEntrySlotValue",
+      "manager_singleton_inner_puzzle_hash": "Bytes32",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorAddIncentivesActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "amount": "u64",
+      "manager_fee": "u64",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorCommitIncentivesActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_reward_slot": "RewardDistributorRewardSlotValue",
+      "created_commitment_slot": "RewardDistributorCommitmentSlotValue",
+      "created_reward_slots": "Vec<RewardDistributorRewardSlotValue>",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorInitiatePayoutActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_entry_slot": "RewardDistributorEntrySlotValue",
+      "created_entry_slot": "RewardDistributorEntrySlotValue",
+      "entry_payout_amount": "u64",
+      "payout_rounding_error": "u128",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorNewEpochActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_reward_slot": "RewardDistributorRewardSlotValue",
+      "created_reward_slot": "RewardDistributorRewardSlotValue",
+      "epoch_total_rewards": "u64",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorSyncActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "update_time": "u64",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorWithdrawIncentivesActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_reward_slot": "RewardDistributorRewardSlotValue",
+      "spent_commitment_slot": "RewardDistributorCommitmentSlotValue",
+      "created_reward_slot": "RewardDistributorRewardSlotValue",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorRefreshNftsFromDlActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_entry_slots": "Vec<RewardDistributorEntrySlotValue>",
+      "created_entry_slots": "Vec<RewardDistributorEntrySlotValue>",
+      "spent_deposit_slots": "Vec<RewardDistributorDepositSlotValue>",
+      "created_deposit_slots": "Vec<RewardDistributorDepositSlotValue>",
+      "nft_entries": "Vec<RewardDistributorNftStakeEntry>",
+      "dl_root_hash": "Bytes32",
+      "dl_inner_puzzle_hash": "Bytes32",
+      "dl_full_puzzle_hash": "Bytes32",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorStakeActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_entry_slot": "Option<RewardDistributorEntrySlotValue>",
+      "created_entry_slot": "RewardDistributorEntrySlotValue",
+      "created_deposit_slots": "Vec<RewardDistributorDepositSlotValue>",
+      "cat_amount": "Option<u64>",
+      "nft_entries": "Option<Vec<RewardDistributorNftStakeEntry>>",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorUnstakeActionLog": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "spent_entry_slot": "RewardDistributorEntrySlotValue",
+      "created_entry_slot": "RewardDistributorEntrySlotValue",
+      "spent_deposit_slots": "Vec<RewardDistributorDepositSlotValue>",
+      "cat_amount": "Option<u64>",
+      "nft_entries": "Option<Vec<RewardDistributorNftStakeEntry>>",
+      "changes": "RewardDistributorStateTransition"
+    }
+  },
+  "RewardDistributorActionLog": {
+    "type": "class",
+    "fields": {
+      "kind": "String",
+      "add_entry": "Option<RewardDistributorAddEntryActionLog>",
+      "remove_entry": "Option<RewardDistributorRemoveEntryActionLog>",
+      "add_incentives": "Option<RewardDistributorAddIncentivesActionLog>",
+      "commit_incentives": "Option<RewardDistributorCommitIncentivesActionLog>",
+      "initiate_payout": "Option<RewardDistributorInitiatePayoutActionLog>",
+      "new_epoch": "Option<RewardDistributorNewEpochActionLog>",
+      "sync": "Option<RewardDistributorSyncActionLog>",
+      "withdraw_incentives": "Option<RewardDistributorWithdrawIncentivesActionLog>",
+      "refresh_nfts_from_dl": "Option<RewardDistributorRefreshNftsFromDlActionLog>",
+      "stake": "Option<RewardDistributorStakeActionLog>",
+      "unstake": "Option<RewardDistributorUnstakeActionLog>"
+    }
+  },
+  "RewardDistributorLauncherSolutionInfo": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "constants": "RewardDistributorConstants",
+      "initial_state": "RewardDistributorState",
+      "coin": "Coin"
+    }
+  },
+  "RewardDistributorFinishedSpendResult": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "new_distributor": "RewardDistributor",
+      "signature": "Signature"
+    }
+  },
+  "RewardDistributorRewardSlotValue": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "counter": "u64",
+      "epoch_start": "u64",
+      "next_epoch_initialized": "bool",
+      "rewards": "u64"
+    }
+  },
+  "RewardSlot": {
+    "type": "class",
+    "fields": {
+      "coin": "Coin",
+      "proof": "LineageProof",
+      "nonce": "u64",
+      "launcher_id": "Bytes32",
+      "value": "RewardDistributorRewardSlotValue"
+    },
+    "methods": {
+      "new": {
+        "type": "factory",
+        "args": {
+          "proof": "LineageProof",
+          "launcher_id": "Bytes32",
+          "value": "RewardDistributorRewardSlotValue"
+        }
+      },
+      "value_hash": {
+        "return": "Bytes32"
+      }
+    }
+  },
+  "RewardDistributorCommitmentSlotValue": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "epoch_start": "u64",
+      "clawback_ph": "Bytes32",
+      "rewards": "u64"
+    }
+  },
+  "CommitmentSlot": {
+    "type": "class",
+    "fields": {
+      "coin": "Coin",
+      "proof": "LineageProof",
+      "nonce": "u64",
+      "launcher_id": "Bytes32",
+      "value": "RewardDistributorCommitmentSlotValue"
+    },
+    "methods": {
+      "new": {
+        "type": "factory",
+        "args": {
+          "proof": "LineageProof",
+          "launcher_id": "Bytes32",
+          "value": "RewardDistributorCommitmentSlotValue"
+        }
+      },
+      "value_hash": {
+        "return": "Bytes32"
+      }
+    }
+  },
+  "RewardDistributorEntrySlotValue": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "counter": "u64",
+      "payout_puzzle_hash": "Bytes32",
+      "initial_cumulative_payout": "u128",
+      "shares": "u64"
+    }
+  },
+  "EntrySlot": {
+    "type": "class",
+    "fields": {
+      "coin": "Coin",
+      "proof": "LineageProof",
+      "nonce": "u64",
+      "launcher_id": "Bytes32",
+      "value": "RewardDistributorEntrySlotValue"
+    },
+    "methods": {
+      "new": {
+        "type": "factory",
+        "args": {
+          "proof": "LineageProof",
+          "launcher_id": "Bytes32",
+          "value": "RewardDistributorEntrySlotValue"
+        }
+      },
+      "value_hash": {
+        "return": "Bytes32"
+      }
+    }
+  },
+  "RewardDistributorDepositSlotValue": {
+    "type": "class",
+    "remote": true,
+    "fields": {
+      "payout_puzzle_hash": "Bytes32",
+      "shares": "u64"
+    },
+    "methods": {
+      "nft": {
+        "type": "factory",
+        "args": {
+          "payout_puzzle_hash": "Bytes32",
+          "shares": "u64",
+          "launcher_id": "Bytes32"
+        }
+      },
+      "cat": {
+        "type": "factory",
+        "args": {
+          "payout_puzzle_hash": "Bytes32",
+          "cat_amount": "u64"
+        }
+      },
+      "launcher_id": {
+        "return": "Option<Bytes32>"
+      },
+      "cat_amount": {
+        "return": "Option<u64>"
+      }
+    }
+  },
+  "DepositSlot": {
+    "type": "class",
+    "fields": {
+      "coin": "Coin",
+      "proof": "LineageProof",
+      "nonce": "u64",
+      "launcher_id": "Bytes32",
+      "value": "RewardDistributorDepositSlotValue"
+    },
+    "methods": {
+      "new": {
+        "type": "factory",
+        "args": {
+          "proof": "LineageProof",
+          "launcher_id": "Bytes32",
+          "value": "RewardDistributorDepositSlotValue"
+        }
+      },
+      "value_hash": {
+        "return": "Bytes32"
+      }
+    }
+  },
+  "RewardDistributorInitiatePayoutResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "payout_amount": "u64"
+    }
+  },
+  "RewardDistributorNewEpochResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "epoch_fee": "u64"
+    }
+  },
+  "RewardDistributorWithdrawIncentivesResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "withdrawn_amount": "u64"
+    }
+  },
+  "RewardDistributorRemoveEntryResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "last_payment_amount": "u64"
+    }
+  },
+  "IntermediaryCoinProof": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "full_puzzle_hash": "Bytes32",
+      "amount": "u64"
+    }
+  },
+  "CompactLineageProof": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "parent_parent_coin_info": "Bytes32",
+      "parent_inner_puzzle_hash": "Bytes32",
+      "parent_amount": "u64"
+    },
+    "methods": {
+      "from_lineage_proof": {
+        "type": "factory",
+        "args": {
+          "proof": "LineageProof"
+        }
+      }
+    }
+  },
+  "NftLauncherProof": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "did_proof": "CompactLineageProof",
+      "intermediary_coin_proofs": "Vec<IntermediaryCoinProof>"
+    }
+  },
+  "RewardDistributorStakeCollectionNftsResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "notarized_payments": "Vec<NotarizedPayment>",
+      "new_nfts": "Vec<Nft>"
+    }
+  },
+  "RewardDistributorStakeCuratedNftsResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "notarized_payments": "Vec<NotarizedPayment>",
+      "new_nfts": "Vec<Nft>"
+    }
+  },
+  "RewardDistributorStakeCatResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "notarized_payment": "NotarizedPayment",
+      "new_cat": "Cat"
+    }
+  },
+  "RewardDistributorUnstakeLockedNftsResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "payment_amount": "u64"
+    }
+  },
+  "RewardDistributorUnstakeLockedCatResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "payment_amount": "u64"
+    }
+  },
+  "RewardDistributorRefreshNftsResult": {
+    "type": "class",
+    "fields": {
+      "conditions": "Vec<Program>",
+      "new_nfts": "Vec<Nft>"
+    }
+  },
+  "RefreshNftsInfo": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "slot": "EntrySlot",
+      "nfts": "Vec<Nft>",
+      "nft_shares_delta": "Vec<i64>",
+      "new_shares": "Vec<u64>",
+      "nft_inclusion_proofs": "Vec<MerkleProof>",
+      "deposit_slots": "Vec<DepositSlot>"
+    }
+  },
+  "RewardDistributorLaunchResult": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "security_signature": "Signature",
+      "security_secret_key": "SecretKey",
+      "reward_distributor": "RewardDistributor",
+      "first_epoch_slot": "RewardSlot",
+      "refunded_cat": "Cat"
+    }
+  },
+  "RewardDistributorInfoFromLauncher": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "constants": "RewardDistributorConstants",
+      "initial_state": "RewardDistributorState",
+      "eve_singleton": "Coin"
+    }
+  },
+  "RewardDistributorInfoFromEveCoin": {
+    "type": "class",
+    "new": true,
+    "fields": {
+      "distributor": "RewardDistributor",
+      "first_reward_slot": "RewardSlot"
+    }
+  },
+  "RewardDistributor": {
+    "type": "class",
+    "methods": {
+      "coin": {
+        "return": "Coin"
+      },
+      "proof": {
+        "return": "Proof"
+      },
+      "state": {
+        "return": "RewardDistributorState"
+      },
+      "constants": {
+        "return": "RewardDistributorConstants"
+      },
+      "inner_puzzle_hash": {
+        "return": "TreeHash"
+      },
+      "puzzle_hash": {
+        "return": "TreeHash"
+      },
+      "reserve_coin": {
+        "return": "Coin"
+      },
+      "reserve_asset_id": {
+        "return": "Bytes32"
+      },
+      "reserve_proof": {
+        "return": "LineageProof"
+      },
+      "pending_created_reward_slots": {
+        "return": "Vec<RewardSlot>"
+      },
+      "pending_created_commitment_slots": {
+        "return": "Vec<CommitmentSlot>"
+      },
+      "pending_created_entry_slots": {
+        "return": "Vec<EntrySlot>"
+      },
+      "pending_created_deposit_slots": {
+        "return": "Vec<DepositSlot>"
+      },
+      "pending_logs": {
+        "return": "Vec<RewardDistributorActionLog>"
+      },
+      "pending_signature": {
+        "return": "Signature"
+      },
+      "reserve_full_puzzle_hash": {
+        "type": "static",
+        "args": {
+          "asset_id": "Bytes32",
+          "distributor_launcher_id": "Bytes32",
+          "nonce": "u64"
+        },
+        "return": "TreeHash"
+      },
+      "parse_launcher_solution": {
+        "type": "static",
+        "args": {
+          "launcher_coin": "Coin",
+          "launcher_solution": "Program"
+        },
+        "return": "Option<RewardDistributorInfoFromLauncher>"
+      },
+      "finish_spend": {
+        "args": {
+          "other_cat_spends": "Vec<CatSpend>"
+        },
+        "return": "RewardDistributorFinishedSpendResult"
+      },
+      "add_incentives": {
+        "args": {
+          "amount": "u64"
+        },
+        "return": "Vec<Program>"
+      },
+      "commit_incentives": {
+        "args": {
+          "reward_slot": "RewardSlot",
+          "epoch_start": "u64",
+          "clawback_ph": "Bytes32",
+          "rewards_to_add": "u64"
+        },
+        "return": "Vec<Program>"
+      },
+      "initiate_payout": {
+        "args": {
+          "entry_slot": "EntrySlot"
+        },
+        "return": "RewardDistributorInitiatePayoutResult"
+      },
+      "new_epoch": {
+        "args": {
+          "reward_slot": "RewardSlot"
+        },
+        "return": "RewardDistributorNewEpochResult"
+      },
+      "sync": {
+        "args": {
+          "update_time": "u64"
+        },
+        "return": "Vec<Program>"
+      },
+      "withdraw_incentives": {
+        "args": {
+          "commitment_slot": "CommitmentSlot",
+          "reward_slot": "RewardSlot"
+        },
+        "return": "RewardDistributorWithdrawIncentivesResult"
+      },
+      "add_entry": {
+        "args": {
+          "payout_puzzle_hash": "Bytes32",
+          "shares": "u64",
+          "manager_singleton_inner_puzzle_hash": "Bytes32"
+        },
+        "return": "Vec<Program>"
+      },
+      "remove_entry": {
+        "args": {
+          "entry_slot": "EntrySlot",
+          "manager_singleton_inner_puzzle_hash": "Bytes32"
+        },
+        "return": "RewardDistributorRemoveEntryResult"
+      },
+      "stake_collection_nfts": {
+        "args": {
+          "offered_nfts": "Vec<Nft>",
+          "nft_launcher_proofs": "Vec<NftLauncherProof>",
+          "entry_custody_puzzle_hash": "Bytes32",
+          "existing_slot": "Option<EntrySlot>"
+        },
+        "return": "RewardDistributorStakeCollectionNftsResult"
+      },
+      "stake_curated_nfts": {
+        "args": {
+          "offered_nfts": "Vec<Nft>",
+          "nft_shares": "Vec<u64>",
+          "inclusion_proofs": "Vec<MerkleProof>",
+          "entry_custody_puzzle_hash": "Bytes32",
+          "existing_slot": "Option<EntrySlot>",
+          "dl_root_hash": "Bytes32",
+          "dl_metadata_rest_hash": "Option<Bytes32>",
+          "dl_metadata_updater_hash_hash": "Bytes32",
+          "dl_inner_puzzle_hash": "Bytes32"
+        },
+        "return": "RewardDistributorStakeCuratedNftsResult"
+      },
+      "stake_cat": {
+        "args": {
+          "offered_cat": "Cat",
+          "entry_custody_puzzle_hash": "Bytes32",
+          "existing_slot": "Option<EntrySlot>"
+        },
+        "return": "RewardDistributorStakeCatResult"
+      },
+      "unstake_locked_nfts": {
+        "args": {
+          "entry_slot": "EntrySlot",
+          "locked_nfts": "Vec<Nft>",
+          "locked_nft_shares": "Vec<u64>",
+          "deposit_slots": "Vec<DepositSlot>"
+        },
+        "return": "RewardDistributorUnstakeLockedNftsResult"
+      },
+      "unstake_locked_cat": {
+        "args": {
+          "entry_slot": "EntrySlot",
+          "locked_cat": "Cat",
+          "deposit_slot": "DepositSlot"
+        },
+        "return": "RewardDistributorUnstakeLockedCatResult"
+      },
+      "refresh_nfts": {
+        "args": {
+          "refresh_nfts_infos": "Vec<RefreshNftsInfo>",
+          "dl_root_hash": "Bytes32",
+          "dl_metadata_rest_hash": "Option<Bytes32>",
+          "dl_metadata_updater_hash_hash": "Bytes32",
+          "dl_inner_puzzle_hash": "Bytes32"
+        },
+        "return": "RewardDistributorRefreshNftsResult"
+      },
+      "locked_nft_hint": {
+        "type": "static",
+        "args": {
+          "distributor_launcher_id": "Bytes32",
+          "custody_puzzle_hash": "Bytes32"
+        },
+        "return": "Bytes32"
+      }
+    }
+  }
+}

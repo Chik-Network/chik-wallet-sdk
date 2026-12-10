@@ -2,15 +2,17 @@ import test from "ava";
 
 import {
   bytesEqual,
-  Klvm,
+  Clvk,
   Coin,
   Constants,
   curryTreeHash,
   fromHex,
+  HandleNftMetadata,
   NftMetadata,
   NftMint,
   PublicKey,
   Simulator,
+  spendBundleCost,
   toHex,
 } from "../index.js";
 
@@ -18,16 +20,16 @@ test("calculate coin id", (t) => {
   const coinId = new Coin(
     fromHex("4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"),
     fromHex("dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986"),
-    100n
+    100n,
   ).coinId();
 
   t.true(
     bytesEqual(
       coinId,
       fromHex(
-        "fd3e669c27be9d634fe79f1f7d7d8aaacc3597b855cffea1d708f4642f1d542a"
-      )
-    )
+        "fd3e669c27be9d634fe79f1f7d7d8aaacc3597b855cffea1d708f4642f1d542a",
+      ),
+    ),
   );
 });
 
@@ -48,24 +50,24 @@ test("byte inequality", (t) => {
 });
 
 test("atom roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const expected = Uint8Array.from([1, 2, 3]);
-  const atom = klvm.alloc(expected);
+  const atom = clvk.alloc(expected);
 
   t.true(bytesEqual(atom.toAtom()!, expected));
 });
 
 test("string roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const expected = "hello world";
-  const atom = klvm.alloc(expected);
+  const atom = clvk.alloc(expected);
   t.is(atom.toString(), expected);
 });
 
 test("number roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   for (const expected of [
     Number.MIN_SAFE_INTEGER,
@@ -75,13 +77,14 @@ test("number roundtrip", (t) => {
     1000,
     Number.MAX_SAFE_INTEGER,
   ]) {
-    const num = klvm.alloc(expected);
+    const num = clvk.alloc(expected);
+    t.is(num.toBoundCheckedNumber(), expected);
     t.is(num.toInt(), BigInt(expected));
   }
 });
 
 test("invalid number", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   for (const expected of [
     Number.MIN_SAFE_INTEGER - 1,
@@ -90,12 +93,12 @@ test("invalid number", (t) => {
     -Infinity,
     NaN,
   ]) {
-    t.throws(() => klvm.alloc(expected));
+    t.throws(() => clvk.alloc(expected));
   }
 });
 
 test("bigint roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   for (const expected of [
     0n,
@@ -107,15 +110,15 @@ test("bigint roundtrip", (t) => {
     -421489719874198729487129847n,
     4384723984791283749823764732649187498237483927482n,
   ]) {
-    const num = klvm.alloc(expected);
+    const num = clvk.alloc(expected);
     t.is(num.toInt(), expected);
   }
 });
 
 test("pair roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
-  const ptr = klvm.pair(klvm.boundCheckedNumber(1), klvm.int(100n));
+  const ptr = clvk.pair(clvk.boundCheckedNumber(1), clvk.int(100n));
   const { first, rest } = ptr.toPair()!;
 
   t.is(first.toBoundCheckedNumber(), 1);
@@ -123,31 +126,31 @@ test("pair roundtrip", (t) => {
 });
 
 test("list roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const items = Array.from({ length: 10 }, (_, i) => i);
-  const ptr = klvm.alloc(items);
+  const ptr = clvk.alloc(items);
   const list = ptr.toList()?.map((ptr) => ptr.toBoundCheckedNumber());
 
   t.deepEqual(list, items);
 });
 
-test("klvm value allocation", (t) => {
-  const klvm = new Klvm();
+test("clvk value allocation", (t) => {
+  const clvk = new Clvk();
 
-  const shared = klvm.alloc(42);
+  const shared = clvk.alloc(42);
 
-  const manual = klvm.alloc([
-    klvm.alloc(42),
-    klvm.alloc("Hello, world!"),
-    klvm.alloc(true),
-    klvm.alloc(Uint8Array.from([1, 2, 3])),
-    klvm.alloc([klvm.alloc(34)]),
-    klvm.alloc(100n),
+  const manual = clvk.alloc([
+    clvk.alloc(42),
+    clvk.alloc("Hello, world!"),
+    clvk.alloc(true),
+    clvk.alloc(Uint8Array.from([1, 2, 3])),
+    clvk.alloc([clvk.alloc(34)]),
+    clvk.alloc(100n),
     shared,
   ]);
 
-  const auto = klvm.alloc([
+  const auto = clvk.alloc([
     42,
     "Hello, world!",
     true,
@@ -161,51 +164,51 @@ test("klvm value allocation", (t) => {
 });
 
 test("public key roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
-  const ptr = klvm.alloc(PublicKey.infinity());
+  const ptr = clvk.alloc(PublicKey.infinity());
   const pk = PublicKey.fromBytes(ptr.toAtom()!);
 
   t.true(bytesEqual(PublicKey.infinity().toBytes(), pk.toBytes()));
 });
 
 test("curry add function", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
-  const addMod = klvm.deserialize(fromHex("ff10ff02ff0580"));
-  const addToTen = addMod.curry([klvm.alloc(10)]);
-  const result = addToTen.run(klvm.alloc([5]), 10000000n, true);
+  const addMod = clvk.deserialize(fromHex("ff10ff02ff0580"));
+  const addToTen = addMod.curry([clvk.alloc(10)]);
+  const result = addToTen.run(clvk.alloc([5]), 10000000n, true);
 
   t.is(result.value.toBoundCheckedNumber(), 15);
   t.is(result.cost, 1082n);
 });
 
 test("curry roundtrip", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const items = Array.from({ length: 10 }, (_, i) => i);
-  const ptr = klvm.nil().curry(items.map((i) => klvm.alloc(i)));
+  const ptr = clvk.nil().curry(items.map((i) => clvk.alloc(i)));
   const uncurry = ptr.uncurry()!;
   const args = uncurry.args?.map((ptr) => ptr.toBoundCheckedNumber());
 
-  t.true(bytesEqual(klvm.nil().treeHash(), uncurry.program.treeHash()));
+  t.true(bytesEqual(clvk.nil().treeHash(), uncurry.program.treeHash()));
   t.deepEqual(args, items);
 });
 
-test("klvm serialization", (t) => {
-  const klvm = new Klvm();
+test("clvk serialization", (t) => {
+  const clvk = new Clvk();
 
   for (const [ptr, hex] of [
-    [klvm.alloc(Uint8Array.from([1, 2, 3])), "83010203"],
-    [klvm.alloc(420), "8201a4"],
-    [klvm.alloc(100n), "64"],
+    [clvk.alloc(Uint8Array.from([1, 2, 3])), "83010203"],
+    [clvk.alloc(420), "8201a4"],
+    [clvk.alloc(100n), "64"],
     [
-      klvm.pair(klvm.atom(Uint8Array.from([1, 2, 3])), klvm.int(100n)),
+      clvk.pair(clvk.atom(Uint8Array.from([1, 2, 3])), clvk.int(100n)),
       "ff8301020364",
     ],
   ] as const) {
     const serialized = ptr.serialize();
-    const deserialized = klvm.deserialize(serialized);
+    const deserialized = clvk.deserialize(serialized);
 
     t.true(bytesEqual(ptr.treeHash(), deserialized.treeHash()));
     t.is(hex as string, toHex(serialized));
@@ -213,14 +216,14 @@ test("klvm serialization", (t) => {
 });
 
 test("curry tree hash", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const items = Array.from({ length: 10 }, (_, i) => i);
-  const ptr = klvm.nil().curry(items.map((i) => klvm.alloc(i)));
+  const ptr = clvk.nil().curry(items.map((i) => clvk.alloc(i)));
 
   const treeHash = curryTreeHash(
-    klvm.nil().treeHash(),
-    items.map((i) => klvm.alloc(i).treeHash())
+    clvk.nil().treeHash(),
+    items.map((i) => clvk.alloc(i).treeHash()),
   );
   const expected = ptr.treeHash();
 
@@ -228,7 +231,7 @@ test("curry tree hash", (t) => {
 });
 
 test("mint and spend nft", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
   const simulator = new Simulator();
   const alice = simulator.bls(1n);
 
@@ -240,55 +243,60 @@ test("mint and spend nft", (t) => {
     ["https://example.com"],
     null,
     ["https://example.com"],
-    null
+    null,
   );
 
-  const result = klvm.mintNfts(alice.coin.coinId(), [
+  const result = clvk.mintNfts(alice.coin.coinId(), [
     new NftMint(
-      klvm.nftMetadata(metadata),
+      clvk.nftMetadata(metadata),
       Constants.nftMetadataUpdaterDefaultHash(),
       alice.puzzleHash,
       alice.puzzleHash,
-      300
+      300,
     ),
   ]);
 
-  const spend = klvm.standardSpend(
+  const spend = clvk.standardSpend(
     alice.pk,
-    klvm.delegatedSpend(result.parentConditions)
+    clvk.delegatedSpend(result.parentConditions),
   );
 
-  klvm.spendCoin(alice.coin, spend);
+  clvk.spendCoin(alice.coin, spend);
 
-  simulator.spendCoins(klvm.coinSpends(), [alice.sk]);
+  simulator.spendCoins(clvk.coinSpends(), [alice.sk]);
 
-  const innerSpend = klvm.standardSpend(
+  const innerSpend = clvk.standardSpend(
     alice.pk,
-    klvm.delegatedSpend([
-      klvm.createCoin(alice.puzzleHash, 1n, klvm.alloc([alice.puzzleHash])),
-    ])
+    clvk.delegatedSpend([
+      clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
+    ]),
   );
 
-  klvm.spendNft(result.nfts[0], innerSpend);
+  clvk.spendNft(result.nfts[0], innerSpend);
 
-  simulator.spendCoins(klvm.coinSpends(), [alice.sk]);
+  const coinSpends = clvk.coinSpends();
+
+  simulator.spendCoins(coinSpends, [alice.sk]);
 
   t.true(
     bytesEqual(
-      klvm
+      clvk
         .nftMetadata(result.nfts[0].info.metadata.parseNftMetadata()!)
         .serialize(),
-      result.nfts[0].info.metadata.serialize()
-    )
+      result.nfts[0].info.metadata.serialize(),
+    ),
   );
+
+  t.is(spendBundleCost(coinSpends, true, 9_500_000), 61_437_425n);
+  t.is(spendBundleCost(coinSpends, true), 66_418_338n);
 });
 
 test("create and parse condition", (t) => {
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const puzzleHash = fromHex("ff".repeat(32));
 
-  const condition = klvm.createCoin(puzzleHash, 1n, klvm.alloc([puzzleHash]));
+  const condition = clvk.createCoin(puzzleHash, 1n, clvk.alloc([puzzleHash]));
   const parsed = condition.parseCreateCoin();
 
   t.true(parsed !== null && bytesEqual(parsed.puzzleHash, puzzleHash));
@@ -299,6 +307,43 @@ test("create and parse condition", (t) => {
       ?.toList()
       ?.map((memo) => memo.toAtom())
       .filter((memo) => memo !== null),
-    [puzzleHash]
+    [puzzleHash],
   );
+});
+
+test("handle nft metadata nil and populated encodings", (t) => {
+  const clvk = new Clvk();
+
+  const blank = new HandleNftMetadata(null, [], null, [], null, [], null);
+  const blankProgram = clvk.handleNftMetadata(blank);
+  t.is(toHex(blankProgram.serialize()), "80");
+  t.deepEqual(blankProgram.parseHandleNftMetadata()?.displayName, null);
+  t.deepEqual(blankProgram.parseHandleNftMetadata()?.imageUris, []);
+
+  const imageHash = fromHex("11".repeat(32));
+  const metadataHash = fromHex("22".repeat(32));
+  const licenseHash = fromHex("33".repeat(32));
+  const populated = new HandleNftMetadata(
+    "alice",
+    ["https://example.com/a.png"],
+    imageHash,
+    ["https://example.com/a.json"],
+    metadataHash,
+    ["https://example.com/license.txt"],
+    licenseHash,
+  );
+  const populatedProgram = clvk.handleNftMetadata(populated);
+  t.is(
+    toHex(populatedProgram.serialize()),
+    "ffff82646e85616c696365ffff75ff9968747470733a2f2f6578616d706c652e636f6d2f612e706e6780ffff68a01111111111111111111111111111111111111111111111111111111111111111ffff826d75ff9a68747470733a2f2f6578616d706c652e636f6d2f612e6a736f6e80ffff826d68a02222222222222222222222222222222222222222222222222222222222222222ffff826c75ff9f68747470733a2f2f6578616d706c652e636f6d2f6c6963656e73652e74787480ffff826c68a0333333333333333333333333333333333333333333333333333333333333333380",
+  );
+
+  const parsed = populatedProgram.parseHandleNftMetadata();
+  t.is(parsed?.displayName, "alice");
+  t.deepEqual(parsed?.imageUris, ["https://example.com/a.png"]);
+  t.true(parsed !== null && bytesEqual(parsed.imageHash!, imageHash));
+  t.deepEqual(parsed?.metadataUris, ["https://example.com/a.json"]);
+  t.true(parsed !== null && bytesEqual(parsed.metadataHash!, metadataHash));
+  t.deepEqual(parsed?.licenseUris, ["https://example.com/license.txt"]);
+  t.true(parsed !== null && bytesEqual(parsed.licenseHash!, licenseHash));
 });

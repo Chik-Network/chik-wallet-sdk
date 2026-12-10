@@ -1,27 +1,32 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::{EveProof, Proof};
-use chik_sdk_types::{conditions::TransferNft, Conditions};
-use klvm_traits::{klvm_quote, FromKlvm, ToKlvm};
-use klvm_utils::ToTreeHash;
-use klvmr::{Allocator, NodePtr};
+use chik_sdk_types::Conditions;
+use clvk_traits::clvk_quote;
+use clvkr::NodePtr;
 
-use crate::{assignment_puzzle_announcement_id, DriverError, Launcher, Spend, SpendContext};
+use crate::{
+    DriverError, HashedPtr, Launcher, SingletonInfo, Spend, SpendContext,
+    assignment_puzzle_announcement_id,
+};
 
 use super::{Nft, NftInfo, NftMint};
 
 impl Launcher {
-    pub fn mint_eve_nft<M>(
+    /// Spends this launcher to create an eve [`Nft`] with no assigned owner.
+    ///
+    /// Returns the conditions that the launcher's parent must output and the unspent eve [`Nft`].
+    /// The conditions also include a puzzle announcement of the launcher id, which the NFT's
+    /// transfer program asserts if the eve spend assigns the NFT to the coin outputting them.
+    /// Most callers should use [`Launcher::mint_nft`] instead.
+    pub fn mint_eve_nft(
         self,
         ctx: &mut SpendContext,
         p2_puzzle_hash: Bytes32,
-        metadata: M,
+        metadata: HashedPtr,
         metadata_updater_puzzle_hash: Bytes32,
         royalty_puzzle_hash: Bytes32,
         royalty_basis_points: u16,
-    ) -> Result<(Conditions, Nft<M>), DriverError>
-    where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash + Clone,
-    {
+    ) -> Result<(Conditions, Nft), DriverError> {
         let launcher_coin = self.coin();
 
         let nft_info = NftInfo::new(
@@ -48,28 +53,26 @@ impl Launcher {
         ))
     }
 
-    pub fn mint_nft<M>(
+    /// Mints an [`Nft`] from this launcher, as described by the [`NftMint`].
+    ///
+    /// The eve NFT is spent immediately to create the NFT at [`NftMint::p2_puzzle_hash`], running
+    /// [`NftMint::transfer_condition`] if one is provided. Returns the conditions that the launcher's
+    /// parent must output, and the resulting [`Nft`].
+    ///
+    /// If the transfer condition assigns an owner, the conditions also assert the NFT's assignment
+    /// announcement, so they must be output by the owner singleton. For example, a DID can create an
+    /// [`IntermediateLauncher`](crate::IntermediateLauncher) and output these conditions.
+    pub fn mint_nft(
         self,
         ctx: &mut SpendContext,
-        mint: NftMint<M>,
-    ) -> Result<(Conditions, Nft<M>), DriverError>
-    where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash + Clone,
-    {
-        let transfer_condition = mint.owner.map(|owner| {
-            TransferNft::new(
-                Some(owner.launcher_id),
-                Vec::new(),
-                Some(owner.singleton_inner_puzzle_hash),
-            )
-        });
-
+        mint: &NftMint,
+    ) -> Result<(Conditions, Nft), DriverError> {
         let memos = ctx.hint(mint.p2_puzzle_hash)?;
         let conditions = Conditions::new()
-            .create_coin(mint.p2_puzzle_hash, 1, memos)
-            .extend(transfer_condition.clone());
+            .create_coin(mint.p2_puzzle_hash, self.singleton_amount(), memos)
+            .extend(mint.transfer_condition.clone());
 
-        let inner_puzzle = ctx.alloc(&klvm_quote!(conditions))?;
+        let inner_puzzle = ctx.alloc(&clvk_quote!(conditions))?;
         let p2_puzzle_hash = ctx.tree_hash(inner_puzzle).into();
         let inner_spend = Spend::new(inner_puzzle, NodePtr::NIL);
 
@@ -82,23 +85,15 @@ impl Launcher {
             mint.royalty_basis_points,
         )?;
 
-        eve_nft.spend(ctx, inner_spend)?;
+        let child = eve_nft.spend(ctx, inner_spend)?;
 
         let mut did_conditions = Conditions::new();
 
-        if let Some(transfer_condition) = transfer_condition {
+        if let Some(transfer_condition) = mint.transfer_condition.clone() {
             did_conditions = did_conditions.assert_puzzle_announcement(
                 assignment_puzzle_announcement_id(eve_nft.coin.puzzle_hash, &transfer_condition),
             );
         }
-
-        let metadata = eve_nft.info.metadata.clone();
-
-        let child = eve_nft.child(
-            mint.p2_puzzle_hash,
-            mint.owner.map(|owner| owner.launcher_id),
-            metadata,
-        );
 
         Ok((mint_eve_nft.extend(did_conditions), child))
     }
@@ -106,15 +101,15 @@ impl Launcher {
 
 #[cfg(test)]
 mod tests {
-    use crate::{IntermediateLauncher, Launcher, NftOwner, StandardLayer};
+    use crate::{IntermediateLauncher, Launcher, SingletonInfo, StandardLayer};
 
     use super::*;
 
     use chik_consensus::spendbundle_conditions::get_conditions_from_spendbundle;
     use chik_protocol::{Coin, SpendBundle};
-    use chik_puzzle_types::{nft::NftMetadata, standard::StandardArgs, Memos};
-    use chik_sdk_test::{sign_transaction, BlsPair, Simulator};
-    use chik_sdk_types::{announcement_id, TESTNET11_CONSTANTS};
+    use chik_puzzle_types::{Memos, nft::NftMetadata, standard::StandardArgs};
+    use chik_sdk_test::{BlsPair, Simulator, sign_transaction};
+    use chik_sdk_types::{TESTNET11_CONSTANTS, announcement_id, conditions::TransferNft};
 
     #[test]
     fn test_nft_mint_cost() -> anyhow::Result<()> {
@@ -131,13 +126,12 @@ mod tests {
         // We don't want to count the DID creation.
         ctx.take();
 
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+
         let coin = Coin::new(Bytes32::new([1; 32]), alice.puzzle_hash, 1);
         let (mint_nft, _nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
-            .mint_nft(
-                ctx,
-                NftMint::new(NftMetadata::default(), alice.puzzle_hash, 300, None),
-            )?;
+            .mint_nft(ctx, &NftMint::new(metadata, alice.puzzle_hash, 300, None))?;
 
         let _ = did.update(
             ctx,
@@ -182,21 +176,27 @@ mod tests {
             Launcher::new(alice.coin.coin_id(), 1).create_simple_did(ctx, &alice_p2)?;
         alice_p2.spend(ctx, alice.coin, create_did)?;
 
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+
         let mint = NftMint::new(
-            NftMetadata::default(),
+            metadata,
             puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
         let mint_1 = IntermediateLauncher::new(did.coin.coin_id(), 0, 2)
             .create(ctx)?
-            .mint_nft(ctx, mint.clone())?
+            .mint_nft(ctx, &mint)?
             .0;
 
         let mint_2 = IntermediateLauncher::new(did.coin.coin_id(), 1, 2)
             .create(ctx)?
-            .mint_nft(ctx, mint)?
+            .mint_nft(ctx, &mint)?
             .0;
 
         let _ = did.update(ctx, &alice_p2, mint_1.extend(mint_2))?;
@@ -222,21 +222,31 @@ mod tests {
 
         let (create_launcher, launcher) = Launcher::create_early(intermediate_coin.coin_id(), 1);
 
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+
         let mint = NftMint::new(
-            NftMetadata::default(),
+            metadata,
             alice.puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
-        let (mint_nft, _nft) = launcher.mint_nft(ctx, mint)?;
+        let (mint_nft, _nft) = launcher.mint_nft(ctx, &mint)?;
 
         let _ = did.update(
             ctx,
             &alice_p2,
             mint_nft.create_coin(alice.puzzle_hash, 0, Memos::None),
         )?;
-        alice_p2.spend(ctx, intermediate_coin, create_launcher)?;
+        alice_p2.spend(
+            ctx,
+            intermediate_coin,
+            Conditions::new().with(create_launcher),
+        )?;
 
         sim.spend_coins(ctx.take(), &[alice.sk])?;
 
@@ -258,16 +268,26 @@ mod tests {
         let intermediate_coin = Coin::new(did.coin.coin_id(), alice.puzzle_hash, 0);
 
         let (create_launcher, launcher) = Launcher::create_early(intermediate_coin.coin_id(), 1);
-        alice_p2.spend(ctx, intermediate_coin, create_launcher)?;
+        alice_p2.spend(
+            ctx,
+            intermediate_coin,
+            Conditions::new().with(create_launcher),
+        )?;
+
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
 
         let mint = NftMint::new(
-            NftMetadata::default(),
+            metadata,
             alice.puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
-        let (mint_nft, _nft_info) = launcher.mint_nft(ctx, mint)?;
+        let (mint_nft, _nft_info) = launcher.mint_nft(ctx, &mint)?;
 
         let did = did.update(
             ctx,

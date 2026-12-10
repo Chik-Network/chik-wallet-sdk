@@ -2,13 +2,13 @@ use std::cell::RefCell;
 
 use chik_protocol::Bytes32;
 use chik_secp::{K1PublicKey, R1PublicKey};
-use klvm_traits::FromKlvm;
-use klvmr::{
+use clvk_traits::FromClvk;
+use clvkr::{
+    Allocator, ClvkFlags, NodePtr,
     cost::Cost,
     dialect::{Dialect, OperatorSet},
     op_utils::get_args,
     reduction::{Reduction, Response},
-    Allocator, NodePtr,
 };
 
 use super::{RequiredSecpSignature, SecpPublicKey};
@@ -16,6 +16,54 @@ use super::{RequiredSecpSignature, SecpPublicKey};
 const SECP256R1_VERIFY_COST: Cost = 1_850_000;
 const SECP256K1_VERIFY_COST: Cost = 1_300_000;
 
+/// A dialect wrapper that intercepts `secp256k1_verify` and `secp256r1_verify` operators,
+/// records the public key and message hash as a [`RequiredSecpSignature`], and treats the
+/// verification as successful so that the rest of the puzzle can run.
+///
+/// # Security
+///
+/// The collected `message_hash` is an arbitrary 32-byte value computed by the puzzle being run.
+/// Nothing here checks what that hash commits to, so signing it is only as safe as the puzzle
+/// that produced it. Always run the real puzzle for the coin being spent (for example, through
+/// [`RequiredSignature::from_coin_spend`](crate::RequiredSignature::from_coin_spend), which
+/// rejects puzzle reveals that don't match the coin's puzzle hash). Running an untrusted puzzle
+/// with this dialect and signing the result would let it request a signature over any hash.
+///
+/// An operator call is only intercepted if its public key and message hash parse correctly.
+/// Otherwise, the result of the wrapped dialect is returned unchanged.
+///
+/// # Example
+///
+/// ```
+/// use chik_protocol::{Bytes, Bytes32};
+/// use chik_sdk_signer::{SecpDialect, SecpPublicKey};
+/// use chik_secp::K1SecretKey;
+/// use clvk_traits::{ToClvk, clvk_list, clvk_quote};
+/// use clvkr::{Allocator, ChikDialect, ClvkFlags, NodePtr, run_program};
+///
+/// let mut allocator = Allocator::new();
+/// let public_key = K1SecretKey::from_bytes(&[1; 32])?.public_key();
+///
+/// // (secp256k1_verify (q . public_key) (q . message_hash) (q . placeholder))
+/// let secp256k1_verify = Bytes::new(vec![0x13, 0xd6, 0x1f, 0x00]);
+/// let program = clvk_list!(
+///     secp256k1_verify,
+///     clvk_quote!(public_key),
+///     clvk_quote!(Bytes32::new([42; 32])),
+///     clvk_quote!(Bytes::new(vec![0; 64]))
+/// )
+/// .to_clvk(&mut allocator)?;
+///
+/// let dialect = ChikDialect::new(ClvkFlags::empty());
+/// let dialect = SecpDialect::new(&dialect);
+/// run_program(&mut allocator, &dialect, program, NodePtr::NIL, u64::MAX)?;
+///
+/// let collected = dialect.collect();
+/// assert_eq!(collected.len(), 1);
+/// assert_eq!(collected[0].public_key, SecpPublicKey::K1(public_key));
+/// assert_eq!(collected[0].message_hash, [42; 32]);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Default, Clone)]
 pub struct SecpDialect<T> {
     dialect: T,
@@ -23,6 +71,9 @@ pub struct SecpDialect<T> {
 }
 
 impl<T> SecpDialect<T> {
+    /// Wraps a dialect, such as a reference to a [`ChikDialect`](clvkr::ChikDialect).
+    ///
+    /// [`Dialect`] is only implemented for `SecpDialect<&T>`, so pass a reference.
     pub fn new(dialect: T) -> Self {
         Self {
             dialect,
@@ -30,12 +81,14 @@ impl<T> SecpDialect<T> {
         }
     }
 
+    /// Consumes the dialect and returns the signatures collected while running programs with it,
+    /// in the order the verify operators were called.
     pub fn collect(self) -> Vec<RequiredSecpSignature> {
         self.collected_ops.into_inner()
     }
 }
 
-impl<T> Dialect for SecpDialect<T>
+impl<T> Dialect for SecpDialect<&T>
 where
     T: Dialect,
 {
@@ -57,6 +110,14 @@ where
 
     fn softfork_extension(&self, ext: u32) -> OperatorSet {
         self.dialect.softfork_extension(ext)
+    }
+
+    fn flags(&self) -> ClvkFlags {
+        self.dialect.flags()
+    }
+
+    fn gc_candidate(&self, allocator: &Allocator, op: NodePtr) -> bool {
+        self.dialect.gc_candidate(allocator, op)
     }
 
     fn op(
@@ -89,14 +150,14 @@ where
         let [pubkey, msg, sig] = get_args::<3>(allocator, args, name)?;
 
         let Ok(public_key) = (if r1 {
-            R1PublicKey::from_klvm(allocator, pubkey).map(SecpPublicKey::R1)
+            R1PublicKey::from_clvk(allocator, pubkey).map(SecpPublicKey::R1)
         } else {
-            K1PublicKey::from_klvm(allocator, pubkey).map(SecpPublicKey::K1)
+            K1PublicKey::from_clvk(allocator, pubkey).map(SecpPublicKey::K1)
         }) else {
             return response;
         };
 
-        let Ok(message_hash) = Bytes32::from_klvm(allocator, msg) else {
+        let Ok(message_hash) = Bytes32::from_clvk(allocator, msg) else {
             return response;
         };
 
@@ -114,9 +175,9 @@ where
 mod tests {
     use chik_protocol::Bytes;
     use chik_secp::K1SecretKey;
-    use klvm_traits::{klvm_list, klvm_quote, ToKlvm};
-    use klvmr::{run_program, ChikDialect};
-    use rand::{Rng, SeedableRng};
+    use clvk_traits::{ToClvk, clvk_list, clvk_quote};
+    use clvkr::{ChikDialect, run_program};
+    use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
 
     use super::*;
@@ -127,18 +188,19 @@ mod tests {
         let mut rng = ChaCha8Rng::seed_from_u64(1337);
 
         let op = Bytes::from(vec![0x13, 0xd6, 0x1f, 0x00]);
-        let public_key = K1SecretKey::from_bytes(&rng.gen())?.public_key();
+        let public_key = K1SecretKey::from_bytes(&rng.random())?.public_key();
         let fake_sig = a.new_atom(&[1, 2, 3])?;
         let message = a.new_atom(&[42; 32])?;
-        let program = klvm_list!(
+        let program = clvk_list!(
             op,
-            klvm_quote!(public_key),
-            klvm_quote!(message),
-            klvm_quote!(fake_sig)
+            clvk_quote!(public_key),
+            clvk_quote!(message),
+            clvk_quote!(fake_sig)
         )
-        .to_klvm(&mut a)?;
+        .to_clvk(&mut a)?;
 
-        let dialect = SecpDialect::new(ChikDialect::new(0));
+        let dialect = ChikDialect::new(ClvkFlags::empty());
+        let dialect = SecpDialect::new(&dialect);
 
         let reduction = run_program(&mut a, &dialect, program, NodePtr::NIL, u64::MAX).unwrap();
         let mut collected = dialect.collect();

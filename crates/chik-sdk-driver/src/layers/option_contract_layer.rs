@@ -1,11 +1,11 @@
 use chik_protocol::Bytes32;
 use chik_sdk_types::{
-    puzzles::{OptionContractArgs, OptionContractSolution, OPTION_CONTRACT_PUZZLE_HASH},
     Mod,
+    puzzles::{OPTION_CONTRACT_HASH, OptionContractArgs, OptionContractSolution},
 };
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
@@ -13,12 +13,17 @@ use crate::{DriverError, Layer, Puzzle, SpendContext};
 /// It's typically an inner layer of the [`SingletonLayer`](crate::SingletonLayer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionContractLayer<I> {
+    /// The coin id of the underlying coin, which is claimed when the option is exercised.
     pub underlying_coin_id: Bytes32,
+    /// The tree hash of the delegated puzzle that the underlying coin is spent with when the
+    /// option is exercised.
     pub underlying_delegated_puzzle_hash: Bytes32,
+    /// The inner puzzle layer, which determines who owns the option.
     pub inner_puzzle: I,
 }
 
 impl<I> OptionContractLayer<I> {
+    /// Creates an [`OptionContractLayer`] from the underlying coin and the inner puzzle.
     pub fn new(
         underlying_coin_id: Bytes32,
         underlying_delegated_puzzle_hash: Bytes32,
@@ -35,7 +40,7 @@ impl<I> OptionContractLayer<I> {
 impl<I> Layer for OptionContractLayer<I>
 where
     I: Layer,
-    I::Solution: FromKlvm<Allocator>,
+    I::Solution: FromClvk<Allocator>,
 {
     type Solution = OptionContractSolution<I::Solution>;
 
@@ -44,11 +49,11 @@ where
             return Ok(None);
         };
 
-        if puzzle.mod_hash != OPTION_CONTRACT_PUZZLE_HASH {
+        if puzzle.mod_hash != OPTION_CONTRACT_HASH {
             return Ok(None);
         }
 
-        let args = OptionContractArgs::<NodePtr>::from_klvm(allocator, puzzle.args)?;
+        let args = OptionContractArgs::<NodePtr>::from_clvk(allocator, puzzle.args)?;
 
         let Some(inner_puzzle) =
             I::parse_puzzle(allocator, Puzzle::parse(allocator, args.inner_puzzle))?
@@ -67,7 +72,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(Self::Solution::from_klvm(allocator, solution)?)
+        Ok(Self::Solution::from_clvk(allocator, solution)?)
     }
 
     fn construct_puzzle(&self, ctx: &mut SpendContext) -> Result<NodePtr, DriverError> {

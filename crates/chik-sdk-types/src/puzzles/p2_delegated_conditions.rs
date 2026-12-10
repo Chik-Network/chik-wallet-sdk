@@ -2,19 +2,26 @@ use std::borrow::Cow;
 
 use chik_bls::PublicKey;
 use chik_puzzles::{P2_DELEGATED_CONDITIONS, P2_DELEGATED_CONDITIONS_HASH};
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
-use klvmr::NodePtr;
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
+use clvkr::NodePtr;
 
 use crate::{Condition, Mod};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the p2 delegated conditions puzzle, which outputs any conditions signed
+/// by a public key.
+///
+/// When spent, it outputs the conditions from the solution along with an `AGG_SIG_ME` condition
+/// that requires `public_key` to sign the tree hash of the conditions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct P2DelegatedConditionsArgs {
+    /// The public key that must sign the conditions.
     pub public_key: PublicKey,
 }
 
 impl P2DelegatedConditionsArgs {
+    /// Creates new [`P2DelegatedConditionsArgs`] from the public key.
     pub fn new(public_key: PublicKey) -> Self {
         Self { public_key }
     }
@@ -30,13 +37,16 @@ impl Mod for P2DelegatedConditionsArgs {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the p2 delegated conditions puzzle. See [`P2DelegatedConditionsArgs`].
+#[derive(Debug, Clone, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct P2DelegatedConditionsSolution<T = NodePtr> {
+    /// The conditions to output, whose tree hash must be signed.
     pub conditions: Vec<Condition<T>>,
 }
 
 impl P2DelegatedConditionsSolution {
+    /// Creates a new [`P2DelegatedConditionsSolution`] from the conditions to output.
     pub fn new(conditions: Vec<Condition>) -> Self {
         Self { conditions }
     }

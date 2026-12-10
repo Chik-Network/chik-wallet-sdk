@@ -1,24 +1,31 @@
 use std::sync::{Arc, Mutex};
 
 use binky::{Error, Result};
-use chik_protocol::{Bytes, Program as SerializedProgram};
-use chik_puzzle_types::nft::NftMetadata;
-use chik_sdk_driver::SpendContext;
-use klvm_tools_rs::classic::klvm_tools::stages::run;
-use klvm_tools_rs::classic::klvm_tools::stages::stage_0::TRunProgram;
-use klvm_tools_rs::classic::klvm_tools::{
+use chik_protocol::{Bytes, Coin, Program as SerializedProgram};
+use chik_puzzle_types::{
+    nft::NftMetadata,
+    offer::{NotarizedPayment as ChikNotarizedPayment, Payment as ChikPayment},
+};
+use chik_sdk_driver::{OptionMetadata, RewardDistributor as SdkRewardDistributor, SpendContext};
+use chik_sdk_types::puzzles::HandleNftMetadata;
+use chik_sdk_types::run_puzzle_with_cost;
+use chiklisp::classic::clvk_tools::stages::run;
+use chiklisp::classic::clvk_tools::stages::stage_0::TRunProgram;
+use chiklisp::classic::clvk_tools::{
     binutils::disassemble, stages::stage_2::operators::run_program_for_search_paths,
 };
-use klvm_traits::{FromKlvm, KlvmDecoder, KlvmEncoder};
-use klvm_utils::{tree_hash, TreeHash};
-use klvmr::{
-    run_program,
+use clvk_traits::{ClvkDecoder, ClvkEncoder, FromClvk};
+use clvk_utils::{TreeHash, tree_hash};
+use clvkr::{
+    NodePtr, SExp,
     serde::{node_to_bytes, node_to_bytes_backrefs},
-    ChikDialect, NodePtr, SExp, MEMPOOL_MODE,
 };
 use num_bigint::BigInt;
 
-use crate::{CurriedProgram, Output, Pair, Puzzle};
+use crate::{
+    AsProgram, CurriedProgram, MipsMemo, NotarizedPayment, Output, Pair, Payment, Puzzle,
+    RewardDistributorLauncherSolutionInfo,
+};
 
 #[derive(Clone)]
 pub struct Program(pub(crate) Arc<Mutex<SpendContext>>, pub(crate) NodePtr);
@@ -29,7 +36,7 @@ impl Program {
 
         let invoke = run(&mut ctx);
         let input = ctx.new_pair(self.1, NodePtr::NIL)?;
-        let run_program = run_program_for_search_paths("program.clsp", &[], false);
+        let run_program = run_program_for_search_paths("program.clsp", &[], false, 0);
         let output = run_program.run_program(&mut ctx, invoke, input, None)?;
 
         Ok(Output {
@@ -54,21 +61,9 @@ impl Program {
     }
 
     pub fn run(&self, solution: Self, max_cost: u64, mempool_mode: bool) -> Result<Output> {
-        let mut flags = 0;
-
-        if mempool_mode {
-            flags |= MEMPOOL_MODE;
-        }
-
         let mut ctx = self.0.lock().unwrap();
 
-        let reduction = run_program(
-            &mut ctx,
-            &ChikDialect::new(flags),
-            self.1,
-            solution.1,
-            max_cost,
-        )?;
+        let reduction = run_puzzle_with_cost(&mut ctx, self.1, solution.1, max_cost, mempool_mode)?;
 
         Ok(Output {
             value: Program(self.0.clone(), reduction.1),
@@ -85,7 +80,7 @@ impl Program {
             args_ptr = ctx.encode_curried_arg(arg.1, args_ptr)?;
         }
 
-        let ptr = ctx.alloc(&klvm_utils::CurriedProgram {
+        let ptr = ctx.alloc(&clvk_utils::CurriedProgram {
             program: self.1,
             args: args_ptr,
         })?;
@@ -96,7 +91,7 @@ impl Program {
     pub fn uncurry(&self) -> Result<Option<CurriedProgram>> {
         let ctx = self.0.lock().unwrap();
 
-        let Ok(value) = klvm_utils::CurriedProgram::<NodePtr, NodePtr>::from_klvm(&ctx, self.1)
+        let Ok(value) = clvk_utils::CurriedProgram::<NodePtr, NodePtr>::from_clvk(&ctx, self.1)
         else {
             return Ok(None);
         };
@@ -172,8 +167,17 @@ impl Program {
         Ok(Program(self.0.clone(), rest))
     }
 
-    // This is called by the individual napi and wasm crates
-    pub fn to_small_int(&self) -> Result<Option<f64>> {
+    pub fn to_int(&self) -> Result<Option<BigInt>> {
+        let ctx = self.0.lock().unwrap();
+
+        let SExp::Atom = ctx.sexp(self.1) else {
+            return Ok(None);
+        };
+
+        Ok(Some(ctx.number(self.1)))
+    }
+
+    pub fn to_bound_checked_number(&self) -> Result<Option<f64>> {
         let ctx = self.0.lock().unwrap();
 
         let SExp::Atom = ctx.sexp(self.1) else {
@@ -190,19 +194,9 @@ impl Program {
             return Err(Error::TooSmall);
         }
 
-        let number: u64 = number.try_into().unwrap();
+        let number: i64 = number.try_into().unwrap();
 
         Ok(Some(number as f64))
-    }
-
-    pub fn to_int(&self) -> Result<Option<BigInt>> {
-        let ctx = self.0.lock().unwrap();
-
-        let SExp::Atom = ctx.sexp(self.1) else {
-            return Ok(None);
-        };
-
-        Ok(Some(ctx.number(self.1)))
     }
 
     pub fn to_string(&self) -> Result<Option<String>> {
@@ -248,7 +242,7 @@ impl Program {
     pub fn to_list(&self) -> Result<Option<Vec<Program>>> {
         let ctx = self.0.lock().unwrap();
 
-        let Some(value) = Vec::<NodePtr>::from_klvm(&ctx, self.1).ok() else {
+        let Some(value) = Vec::<NodePtr>::from_clvk(&ctx, self.1).ok() else {
             return Ok(None);
         };
 
@@ -258,6 +252,20 @@ impl Program {
                 .map(|ptr| Program(self.0.clone(), ptr))
                 .collect(),
         ))
+    }
+
+    pub fn to_arg_list(&self) -> Result<Option<Vec<Program>>> {
+        let ctx = self.0.lock().unwrap();
+
+        let mut args = Vec::new();
+        let mut ptr = self.1;
+
+        while let Ok((first, rest)) = ctx.decode_curried_arg(&ptr) {
+            args.push(Program(self.0.clone(), first));
+            ptr = rest;
+        }
+
+        Ok(Some(args))
     }
 
     pub fn to_pair(&self) -> Result<Option<Pair>> {
@@ -281,7 +289,60 @@ impl Program {
 
     pub fn parse_nft_metadata(&self) -> Result<Option<NftMetadata>> {
         let ctx = self.0.lock().unwrap();
-        let value = NftMetadata::from_klvm(&**ctx, self.1);
+        let value = NftMetadata::from_clvk(&**ctx, self.1);
         Ok(value.ok())
+    }
+
+    pub fn parse_mips_memo(&self) -> Result<Option<MipsMemo>> {
+        let memo = {
+            let ctx = self.0.lock().unwrap();
+            chik_sdk_driver::MipsMemo::from_clvk_bounded(&ctx, self.1).ok()
+        };
+
+        memo.map(|memo| MipsMemo::from_sdk(&self.0, memo))
+            .transpose()
+    }
+
+    pub fn parse_handle_nft_metadata(&self) -> Result<Option<HandleNftMetadata>> {
+        let ctx = self.0.lock().unwrap();
+        let value = HandleNftMetadata::from_clvk(&**ctx, self.1);
+        Ok(value.ok())
+    }
+
+    pub fn parse_option_metadata(&self) -> Result<Option<OptionMetadata>> {
+        let ctx = self.0.lock().unwrap();
+        let value = OptionMetadata::from_clvk(&**ctx, self.1);
+        Ok(value.ok())
+    }
+
+    pub fn parse_payment(&self) -> Result<Option<Payment>> {
+        let ctx = self.0.lock().unwrap();
+        let value = ChikPayment::from_clvk(&**ctx, self.1);
+        Ok(value.ok().map(|p| p.as_program(&self.0)))
+    }
+
+    pub fn parse_notarized_payment(&self) -> Result<Option<NotarizedPayment>> {
+        let ctx = self.0.lock().unwrap();
+        let value = ChikNotarizedPayment::from_clvk(&**ctx, self.1);
+        Ok(value.ok().map(|p| p.as_program(&self.0)))
+    }
+
+    pub fn parse_reward_distributor_launcher_solution(
+        &self,
+        launcher_coin: Coin,
+    ) -> Result<Option<RewardDistributorLauncherSolutionInfo>> {
+        let mut ctx = self.0.lock().unwrap();
+
+        if let Some((constants, initial_state, coin)) =
+            SdkRewardDistributor::from_launcher_solution(&mut ctx, launcher_coin, self.1)?
+        {
+            Ok(Some(RewardDistributorLauncherSolutionInfo {
+                constants,
+                initial_state,
+                coin,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }

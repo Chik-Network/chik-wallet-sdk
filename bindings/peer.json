@@ -1,0 +1,342 @@
+{
+  "Certificate": {
+    "type": "class",
+    "no_wasm": true,
+    "new": true,
+    "fields": {
+      "cert_pem": "String",
+      "key_pem": "String"
+    },
+    "methods": {
+      "load": {
+        "type": "factory",
+        "args": {
+          "cert_path": "String",
+          "key_path": "String"
+        }
+      },
+      "generate": {
+        "type": "factory"
+      }
+    }
+  },
+  "Connector": {
+    "type": "class",
+    "no_wasm": true,
+    "methods": {
+      "new": {
+        "type": "constructor",
+        "args": {
+          "cert": "Certificate"
+        }
+      }
+    }
+  },
+  "PeerOptions": {
+    "type": "class",
+    "no_wasm": true,
+    "fields": {
+      "rate_limit_factor": "f64",
+      "mempool_updates": "bool"
+    },
+    "methods": {
+      "new": {
+        "type": "constructor",
+        "return": "PeerOptions"
+      }
+    }
+  },
+  "Peer": {
+    "type": "class",
+    "no_wasm": true,
+    "methods": {
+      "connect": {
+        "type": "async_factory",
+        "args": {
+          "network_id": "String",
+          "socket_addr": "String",
+          "connector": "Connector",
+          "options": "PeerOptions"
+        }
+      },
+      "request_coin_state": {
+        "type": "async",
+        "args": {
+          "coin_ids": "Vec<Bytes32>",
+          "previous_height": "Option<u32>",
+          "header_hash": "Bytes32",
+          "subscribe": "bool"
+        },
+        "return": "RespondCoinState"
+      },
+      "request_puzzle_state": {
+        "type": "async",
+        "args": {
+          "puzzle_hashes": "Vec<Bytes32>",
+          "previous_height": "Option<u32>",
+          "header_hash": "Bytes32",
+          "filters": "CoinStateFilters",
+          "subscribe": "bool"
+        },
+        "return": "RespondPuzzleState"
+      },
+      "request_puzzle_and_solution": {
+        "type": "async",
+        "args": {
+          "coin_id": "Bytes32",
+          "height": "u32"
+        },
+        "return": "PuzzleSolutionResponse"
+      },
+      "remove_coin_subscriptions": {
+        "type": "async",
+        "args": {
+          "coin_ids": "Option<Vec<Bytes32>>"
+        },
+        "return": "Vec<Bytes32>"
+      },
+      "remove_puzzle_subscriptions": {
+        "type": "async",
+        "args": {
+          "puzzle_hashes": "Option<Vec<Bytes32>>"
+        },
+        "return": "Vec<Bytes32>"
+      },
+      "send_transaction": {
+        "type": "async",
+        "args": {
+          "spend_bundle": "SpendBundle"
+        },
+        "return": "TransactionAck"
+      },
+      "register_for_ph_updates": {
+        "type": "async",
+        "args": {
+          "puzzle_hashes": "Vec<Bytes32>",
+          "min_height": "u32"
+        },
+        "return": "RespondToPhUpdates"
+      },
+      "register_for_coin_updates": {
+        "type": "async",
+        "args": {
+          "coin_ids": "Vec<Bytes32>",
+          "min_height": "u32"
+        },
+        "return": "RespondToCoinUpdates"
+      },
+      "request_children": {
+        "type": "async",
+        "args": {
+          "coin_id": "Bytes32"
+        },
+        "return": "RespondChildren"
+      },
+      "request_transaction": {
+        "type": "async",
+        "args": {
+          "transaction_id": "Bytes32"
+        },
+        "return": "RespondTransaction"
+      },
+      "request_peers": {
+        "type": "async",
+        "return": "RespondPeers"
+      },
+      "socket_addr": {
+        "return": "String"
+      },
+      "close": {
+        "type": "async"
+      },
+      "next": {
+        "type": "async",
+        "return": "Option<Event>"
+      }
+    }
+  },
+  "Event": {
+    "type": "class",
+    "no_wasm": true,
+    "fields": {
+      "new_peak_wallet": "Option<NewPeakWallet>",
+      "coin_state_update": "Option<CoinStateUpdate>",
+      "mempool_items_added": "Option<MempoolItemsAdded>",
+      "mempool_items_removed": "Option<MempoolItemsRemoved>"
+    }
+  },
+  "NewPeakWallet": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "header_hash": "Bytes32",
+      "height": "u32",
+      "weight": "u128",
+      "fork_point_with_previous_peak": "u32"
+    }
+  },
+  "CoinStateUpdate": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "height": "u32",
+      "fork_height": "u32",
+      "peak_hash": "Bytes32",
+      "items": "Vec<CoinState>"
+    }
+  },
+  "MempoolItemsAdded": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "transaction_ids": "Vec<Bytes32>"
+    }
+  },
+  "MempoolItemsRemoved": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "removed_items": "Vec<RemovedMempoolItem>"
+    }
+  },
+  "RemovedMempoolItem": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "transaction_id": "Bytes32",
+      "reason": "MempoolRemoveReason"
+    }
+  },
+  "MempoolRemoveReason": {
+    "type": "enum",
+    "values": ["Conflict", "BlockInclusion", "PoolFull", "Expired"]
+  },
+  "RespondCoinState": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "coin_ids": "Vec<Bytes32>",
+      "coin_states": "Vec<CoinState>"
+    }
+  },
+  "RespondPuzzleState": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "puzzle_hashes": "Vec<Bytes32>",
+      "height": "u32",
+      "header_hash": "Bytes32",
+      "is_finished": "bool",
+      "coin_states": "Vec<CoinState>"
+    }
+  },
+  "PuzzleSolutionResponse": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "coin_name": "Bytes32",
+      "height": "u32",
+      "puzzle": "SerializedProgram",
+      "solution": "SerializedProgram"
+    }
+  },
+  "CoinStateFilters": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "include_spent": "bool",
+      "include_unspent": "bool",
+      "include_hinted": "bool",
+      "min_amount": "u64"
+    }
+  },
+  "TransactionAck": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "txid": "Bytes32",
+      "status": "u8",
+      "error": "Option<String>"
+    }
+  },
+  "RespondToPhUpdates": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "puzzle_hashes": "Vec<Bytes32>",
+      "min_height": "u32",
+      "coin_states": "Vec<CoinState>"
+    }
+  },
+  "RespondToCoinUpdates": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "coin_ids": "Vec<Bytes32>",
+      "min_height": "u32",
+      "coin_states": "Vec<CoinState>"
+    }
+  },
+  "RespondChildren": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "coin_states": "Vec<CoinState>"
+    }
+  },
+  "RespondTransaction": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "transaction": "SpendBundle"
+    }
+  },
+  "RespondPeers": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "peer_list": "Vec<TimestampedPeerInfo>"
+    }
+  },
+  "TimestampedPeerInfo": {
+    "type": "class",
+    "no_wasm": true,
+    "remote": true,
+    "new": true,
+    "fields": {
+      "host": "String",
+      "port": "u16",
+      "timestamp": "u64"
+    }
+  }
+}

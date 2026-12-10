@@ -1,28 +1,34 @@
 use chik_protocol::Bytes32;
-use chik_puzzle_types::{nft::NftStateLayerArgs, EveProof, Proof};
+use chik_puzzle_types::{EveProof, Proof, nft::NftStateLayerArgs};
 use chik_puzzles::NFT_STATE_LAYER_HASH;
 use chik_sdk_types::{
-    puzzles::{DelegationLayerArgs, DL_METADATA_UPDATER_PUZZLE_HASH},
     Conditions,
+    puzzles::{DL_METADATA_UPDATER_PUZZLE_HASH, DelegationLayerArgs},
 };
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::{CurriedProgram, ToTreeHash, TreeHash};
-use klvmr::Allocator;
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
+use clvkr::Allocator;
 
 use crate::{DriverError, Launcher, SpendContext};
 
-use super::{get_merkle_tree, DataStore, DataStoreInfo, DelegatedPuzzle, DlLauncherKvList};
+use super::{Datastore, DatastoreInfo, DelegatedPuzzle, DlLauncherKvList, get_merkle_tree};
 
 impl Launcher {
+    /// Spends this launcher to create an eve [`Datastore`] with the given metadata, owner, and
+    /// delegated puzzles.
+    ///
+    /// The launcher solution includes a [`DlLauncherKvList`] so that the datastore can be parsed
+    /// with [`Datastore::from_spend`]. Returns the conditions that the launcher's parent must
+    /// output, and the unspent eve [`Datastore`].
     pub fn mint_datastore<M>(
         self,
         ctx: &mut SpendContext,
         metadata: M,
         owner_puzzle_hash: TreeHash,
         delegated_puzzles: Vec<DelegatedPuzzle>,
-    ) -> Result<(Conditions, DataStore<M>), DriverError>
+    ) -> Result<(Conditions, Datastore<M>), DriverError>
     where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator> + Clone,
+        M: ToClvk<Allocator> + FromClvk<Allocator> + Clone,
     {
         let launcher_coin = self.coin();
         let launcher_id = launcher_coin.coin_id();
@@ -50,7 +56,7 @@ impl Launcher {
         }
         .tree_hash();
 
-        let mut memos = DataStore::<M>::get_recreation_memos(
+        let mut memos = Datastore::<M>::get_recreation_memos(
             Bytes32::default(),
             owner_puzzle_hash,
             delegated_puzzles.clone(),
@@ -74,10 +80,10 @@ impl Launcher {
             parent_amount: launcher_coin.amount,
         });
 
-        let data_store = DataStore {
+        let data_store = Datastore {
             coin: eve_coin,
             proof,
-            info: DataStoreInfo {
+            info: DatastoreInfo {
                 launcher_id,
                 metadata,
                 owner_puzzle_hash: owner_puzzle_hash.into(),
@@ -96,8 +102,8 @@ mod tests {
     use rstest::rstest;
 
     use crate::{
+        DatastoreMetadata, StandardLayer,
         tests::{ByteSize, Description, Label, RootHash},
-        DataStoreMetadata, StandardLayer,
     };
 
     use super::*;
@@ -140,7 +146,7 @@ mod tests {
             delegated_puzzles.push(oracle_delegated_puzzle);
         }
 
-        let metadata = DataStoreMetadata {
+        let metadata = DatastoreMetadata {
             root_hash: RootHash::Zero.value(),
             label: if use_label { Label::Some.value() } else { None },
             description: if use_description {
@@ -153,6 +159,7 @@ mod tests {
             } else {
                 None
             },
+            size_proof: None, // Default to None for tests
         };
 
         let (launch_singleton, datastore) = Launcher::new(coin.coin_id(), 1).mint_datastore(
@@ -166,7 +173,7 @@ mod tests {
         let spends = ctx.take();
         for spend in spends.clone() {
             if spend.coin.coin_id() == datastore.info.launcher_id {
-                let new_datastore = DataStore::from_spend(ctx, &spend, &[])?.unwrap();
+                let new_datastore = Datastore::from_spend(ctx, &spend, &[])?.unwrap();
 
                 assert_eq!(datastore, new_datastore);
             }

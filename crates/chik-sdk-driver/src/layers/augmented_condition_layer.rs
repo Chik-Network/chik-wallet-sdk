@@ -1,23 +1,28 @@
 use chik_puzzles::AUGMENTED_CONDITION_HASH;
 use chik_sdk_types::{
-    puzzles::{AugmentedConditionArgs, AugmentedConditionSolution},
     Condition,
+    puzzles::{AugmentedConditionArgs, AugmentedConditionSolution},
 };
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, ToClvk};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
-/// The augmented condition [`Layer`] allows for adding a condition to a puzzle's output.
+/// The augmented condition [`Layer`] adds a fixed condition to the output of its inner puzzle.
+///
+/// The condition is curried into the puzzle and prepended to the conditions output by the inner
+/// puzzle, so it's always output when the coin is spent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AugmentedConditionLayer<T, I> {
+    /// The condition that is added to the output of the inner puzzle.
     pub condition: Condition<T>,
+    /// The inner puzzle layer, which is run with the inner solution.
     pub inner_puzzle: I,
 }
 
 impl<T, I> Layer for AugmentedConditionLayer<T, I>
 where
-    T: ToKlvm<Allocator> + FromKlvm<Allocator> + Clone,
+    T: ToClvk<Allocator> + FromClvk<Allocator> + Clone,
     I: Layer,
 {
     type Solution = AugmentedConditionSolution<NodePtr>;
@@ -31,7 +36,7 @@ where
             return Ok(None);
         }
 
-        let args = AugmentedConditionArgs::<T, Puzzle>::from_klvm(allocator, puzzle.args)?;
+        let args = AugmentedConditionArgs::<T, Puzzle>::from_clvk(allocator, puzzle.args)?;
         let Some(inner_layer) = I::parse_puzzle(allocator, args.inner_puzzle)? else {
             return Ok(None);
         };
@@ -46,7 +51,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(AugmentedConditionSolution::<NodePtr>::from_klvm(
+        Ok(AugmentedConditionSolution::<NodePtr>::from_clvk(
             allocator, solution,
         )?)
     }

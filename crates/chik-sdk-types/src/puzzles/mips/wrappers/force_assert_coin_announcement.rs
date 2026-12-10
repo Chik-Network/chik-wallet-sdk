@@ -1,31 +1,28 @@
 use std::borrow::Cow;
 
-use hex_literal::hex;
-use klvm_utils::TreeHash;
+use chik_puzzles::{FORCE_ASSERT_COIN_ANNOUNCEMENT, FORCE_ASSERT_COIN_ANNOUNCEMENT_HASH};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
+/// The MIPS `force_assert_coin_announcement` restriction, which requires the conditions to
+/// contain an `ASSERT_COIN_ANNOUNCEMENT`.
+///
+/// This makes the spend non-replayable, since it can only happen alongside the spend of the coin
+/// that made the announcement. It has no curried arguments.
+///
+/// Like the other restrictions that take a list of conditions, it can be used as a member
+/// validator in [`RestrictionsArgs`](crate::puzzles::RestrictionsArgs) or as a delegated puzzle
+/// wrapper with [`AddDelegatedPuzzleWrapper`](crate::puzzles::AddDelegatedPuzzleWrapper).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForceAssertCoinAnnouncementMod;
 
 impl Mod for ForceAssertCoinAnnouncementMod {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&FORCE_ASSERT_COIN_ANNOUNCEMENT_PUZZLE)
+        Cow::Borrowed(&FORCE_ASSERT_COIN_ANNOUNCEMENT)
     }
 
     fn mod_hash() -> TreeHash {
-        FORCE_ASSERT_COIN_ANNOUNCEMENT_PUZZLE_HASH
+        FORCE_ASSERT_COIN_ANNOUNCEMENT_HASH.into()
     }
 }
-
-pub const FORCE_ASSERT_COIN_ANNOUNCEMENT_PUZZLE: [u8; 85] = hex!(
-    "
-    ff02ffff01ff02ff06ffff04ff02ffff04ff05ff80808080ffff04ffff01ff3d
-    ff02ffff03ffff09ff11ff0480ffff0105ffff01ff04ff09ffff02ff06ffff04
-    ff02ffff04ff0dff808080808080ff0180ff018080
-    "
-);
-
-pub const FORCE_ASSERT_COIN_ANNOUNCEMENT_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "ca0daca027e5ebd4a61fad7e32cfe1e984ad5b561c2fc08dea30accf3a191fab"
-));

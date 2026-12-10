@@ -1,30 +1,94 @@
 use chik_protocol::{Bytes32, Coin};
 use chik_sdk_types::{
+    Conditions, MerkleTree, Mod,
     conditions::{AssertBeforeSecondsAbsolute, AssertSecondsAbsolute, CreateCoin, Memos},
     puzzles::{AugmentedConditionArgs, AugmentedConditionSolution, P2OneOfManySolution},
-    Conditions, MerkleTree, Mod,
 };
-use klvm_traits::{klvm_list, klvm_quote, match_list, FromKlvm};
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, clvk_list, clvk_quote, match_list};
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, P2OneOfManyLayer, Spend, SpendContext, SpendWithConditions};
 
+/// The push-through path puzzle of a [`ClawbackV2`]: a quoted list of conditions that asserts the
+/// expiration time has passed and creates the coin for the receiver.
 pub type PushThroughPath = (
     u8,
     match_list!(AssertSecondsAbsolute, CreateCoin<[Bytes32; 1]>),
 );
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A clawback with an absolute expiration time, which can wrap the p2 puzzle of XCH or CAT coins.
+///
+/// The puzzle is a [`P2OneOfManyLayer`] with three paths:
+/// - The sender path lets the sender spend the coin before [`seconds`](Self::seconds). This is used
+///   to claw back the coin ([`ClawbackV2::recover_spend`]) or to send it to the receiver early
+///   ([`ClawbackV2::force_spend`]).
+/// - The receiver path lets the receiver spend the coin at or after `seconds`
+///   ([`ClawbackV2::finish_spend`]).
+/// - The push-through path lets anyone send the coin to the receiver at or after `seconds`
+///   ([`ClawbackV2::push_through_spend`]).
+///
+/// The clawback is discovered from the memos of the `CREATE_COIN` that creates it. The memos are the
+/// receiver's puzzle hash (as the hint) followed by [`ClawbackV2::memo`].
+///
+/// # Example
+///
+/// Send a coin with a clawback, then claw it back before it expires:
+///
+/// ```
+/// use chik_protocol::{Bytes32, Coin};
+/// use chik_sdk_driver::{ClawbackV2, SpendContext, StandardLayer};
+/// use chik_sdk_test::Simulator;
+/// use chik_sdk_types::Conditions;
+/// use clvk_traits::clvk_list;
+/// use clvk_utils::ToTreeHash;
+///
+/// let mut sim = Simulator::new();
+/// let ctx = &mut SpendContext::new();
+///
+/// let alice = sim.bls(1);
+/// let alice_p2 = StandardLayer::new(alice.pk);
+/// let bob_puzzle_hash = Bytes32::new([1; 32]);
+///
+/// // The clawback expires at a timestamp of 100.
+/// let clawback = ClawbackV2::new(alice.puzzle_hash, bob_puzzle_hash, 100, 1, true);
+/// let clawback_puzzle_hash = clawback.tree_hash().into();
+///
+/// // Hint the coin to Bob and include the clawback memo so that it can be parsed.
+/// let memos = ctx.memos(&clvk_list!(bob_puzzle_hash, clawback.memo()))?;
+/// alice_p2.spend(
+///     ctx,
+///     alice.coin,
+///     Conditions::new().create_coin(clawback_puzzle_hash, 1, memos),
+/// )?;
+/// sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+///
+/// // Alice claws the coin back before it expires.
+/// let clawback_coin = Coin::new(alice.coin.coin_id(), clawback_puzzle_hash, 1);
+/// clawback.recover_coin_spend(ctx, clawback_coin, &alice_p2, Conditions::new())?;
+/// sim.spend_coins(ctx.take(), &[alice.sk])?;
+///
+/// let recovered = Coin::new(clawback_coin.coin_id(), alice.puzzle_hash, 1);
+/// assert!(sim.coin_state(recovered.coin_id()).is_some());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClawbackV2 {
+    /// The puzzle hash of the sender, who can claw back the coin before it expires.
     pub sender_puzzle_hash: Bytes32,
+    /// The puzzle hash of the receiver, who can claim the coin once it expires.
     pub receiver_puzzle_hash: Bytes32,
+    /// The absolute timestamp (in seconds) at which the clawback expires.
     pub seconds: u64,
+    /// The amount of the clawback coin, which is the amount of the coin each path creates.
     pub amount: u64,
+    /// Whether the coins created by the spend paths are hinted with their destination puzzle hash.
+    /// This should be `true` for CATs, so that the outputs can be discovered.
     pub hinted: bool,
 }
 
 impl ClawbackV2 {
+    /// Creates a new [`ClawbackV2`] from its fields.
     pub fn new(
         sender_puzzle_hash: Bytes32,
         receiver_puzzle_hash: Bytes32,
@@ -41,6 +105,10 @@ impl ClawbackV2 {
         }
     }
 
+    /// Parses a [`ClawbackV2`] from the [`ClawbackV2::memo`] that follows the hint in a `CREATE_COIN`.
+    ///
+    /// The remaining fields come from the created coin and the context. Returns [`None`] if the memo
+    /// is malformed or the resulting clawback doesn't hash to `expected_puzzle_hash`.
     pub fn from_memo(
         allocator: &Allocator,
         memo: NodePtr,
@@ -50,7 +118,7 @@ impl ClawbackV2 {
         expected_puzzle_hash: Bytes32,
     ) -> Option<Self> {
         let (sender_puzzle_hash, (seconds, ())) =
-            <(Bytes32, (u64, ()))>::from_klvm(allocator, memo).ok()?;
+            <(Bytes32, (u64, ()))>::from_clvk(allocator, memo).ok()?;
 
         let clawback = Self {
             sender_puzzle_hash,
@@ -67,10 +135,14 @@ impl ClawbackV2 {
         Some(clawback)
     }
 
+    /// Returns the memo that describes this clawback, which is the sender puzzle hash and expiration.
+    ///
+    /// This should be included after the receiver's hint in the memos of the `CREATE_COIN`.
     pub fn memo(&self) -> (Bytes32, (u64, ())) {
         (self.sender_puzzle_hash, (self.seconds, ()))
     }
 
+    /// Builds the [`MerkleTree`] of the sender, receiver, and push-through path hashes.
     pub fn merkle_tree(&self) -> MerkleTree {
         MerkleTree::new(&[
             self.sender_path_hash(),
@@ -79,6 +151,8 @@ impl ClawbackV2 {
         ])
     }
 
+    /// Calculates the hash of the sender path, which wraps the sender's puzzle hash with an
+    /// `ASSERT_BEFORE_SECONDS_ABSOLUTE` condition.
     pub fn sender_path_hash(&self) -> Bytes32 {
         AugmentedConditionArgs::<TreeHash, TreeHash>::new(
             AssertBeforeSecondsAbsolute::new(self.seconds).into(),
@@ -88,6 +162,8 @@ impl ClawbackV2 {
         .into()
     }
 
+    /// Calculates the hash of the receiver path, which wraps the receiver's puzzle hash with an
+    /// `ASSERT_SECONDS_ABSOLUTE` condition.
     pub fn receiver_path_hash(&self) -> Bytes32 {
         AugmentedConditionArgs::<TreeHash, TreeHash>::new(
             AssertSecondsAbsolute::new(self.seconds).into(),
@@ -97,8 +173,10 @@ impl ClawbackV2 {
         .into()
     }
 
+    /// Returns the push-through path puzzle, which asserts the expiration and creates a coin
+    /// of [`amount`](Self::amount) for the receiver (hinted if [`hinted`](Self::hinted) is set).
     pub fn push_through_path(&self) -> PushThroughPath {
-        klvm_quote!(klvm_list!(
+        clvk_quote!(clvk_list!(
             AssertSecondsAbsolute::new(self.seconds),
             CreateCoin::new(
                 self.receiver_puzzle_hash,
@@ -112,14 +190,17 @@ impl ClawbackV2 {
         ))
     }
 
+    /// Calculates the hash of the push-through path.
     pub fn push_through_path_hash(&self) -> Bytes32 {
         self.push_through_path().tree_hash().into()
     }
 
+    /// Returns the [`P2OneOfManyLayer`] for the clawback's merkle root, which is the clawback puzzle.
     pub fn into_1_of_n(&self) -> P2OneOfManyLayer {
         P2OneOfManyLayer::new(self.merkle_tree().root())
     }
 
+    /// Wraps a spend of the sender's puzzle in the sender path. It's only valid before expiration.
     pub fn sender_spend(&self, ctx: &mut SpendContext, spend: Spend) -> Result<Spend, DriverError> {
         let merkle_tree = self.merkle_tree();
 
@@ -141,6 +222,7 @@ impl ClawbackV2 {
         )
     }
 
+    /// Wraps a spend of the receiver's puzzle in the receiver path. It's only valid after expiration.
     pub fn receiver_spend(
         &self,
         ctx: &mut SpendContext,
@@ -166,6 +248,7 @@ impl ClawbackV2 {
         )
     }
 
+    /// Creates a spend of the push-through path, which requires no signature. It's only valid after expiration.
     pub fn push_through_spend(&self, ctx: &mut SpendContext) -> Result<Spend, DriverError> {
         let merkle_tree = self.merkle_tree();
 
@@ -182,6 +265,9 @@ impl ClawbackV2 {
         )
     }
 
+    /// Creates a sender spend that sends the coin back to the sender, along with the extra `conditions`.
+    ///
+    /// `inner` must be the sender's puzzle. It's only valid before expiration.
     pub fn recover_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -205,6 +291,7 @@ impl ClawbackV2 {
         self.sender_spend(ctx, inner_spend)
     }
 
+    /// Like [`ClawbackV2::recover_spend`], but adds the spend of `coin` to the [`SpendContext`].
     pub fn recover_coin_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -219,6 +306,9 @@ impl ClawbackV2 {
         ctx.spend(coin, spend)
     }
 
+    /// Creates a sender spend that sends the coin to the receiver early, along with the extra `conditions`.
+    ///
+    /// `inner` must be the sender's puzzle. It's only valid before expiration.
     pub fn force_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -242,6 +332,7 @@ impl ClawbackV2 {
         self.sender_spend(ctx, inner_spend)
     }
 
+    /// Like [`ClawbackV2::force_spend`], but adds the spend of `coin` to the [`SpendContext`].
     pub fn force_coin_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -256,6 +347,9 @@ impl ClawbackV2 {
         ctx.spend(coin, spend)
     }
 
+    /// Creates a receiver spend that sends the coin to the receiver, along with the extra `conditions`.
+    ///
+    /// `inner` must be the receiver's puzzle. It's only valid after expiration.
     pub fn finish_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -279,6 +373,7 @@ impl ClawbackV2 {
         self.receiver_spend(ctx, inner_spend)
     }
 
+    /// Like [`ClawbackV2::finish_spend`], but adds the spend of `coin` to the [`SpendContext`].
     pub fn finish_coin_spend<I>(
         &self,
         ctx: &mut SpendContext,
@@ -293,6 +388,7 @@ impl ClawbackV2 {
         ctx.spend(coin, spend)
     }
 
+    /// Like [`ClawbackV2::push_through_spend`], but adds the spend of `coin` to the [`SpendContext`].
     pub fn push_through_coin_spend(
         &self,
         ctx: &mut SpendContext,
@@ -311,9 +407,11 @@ impl ToTreeHash for ClawbackV2 {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use chik_protocol::Coin;
-    use chik_sdk_test::{expect_spend, Simulator};
-    use klvm_traits::{klvm_list, ToKlvm};
+    use chik_sdk_test::{Simulator, expect_spend};
+    use clvk_traits::{ToClvk, clvk_list};
     use rstest::rstest;
 
     use crate::{Cat, CatSpend, SpendWithConditions, StandardLayer};
@@ -326,7 +424,7 @@ mod tests {
 
         let clawback =
             ClawbackV2::new(Bytes32::new([1; 32]), Bytes32::new([2; 32]), 100, 1, hinted);
-        let memo = clawback.memo().to_klvm(&mut allocator)?;
+        let memo = clawback.memo().to_clvk(&mut allocator)?;
 
         let roundtrip = ClawbackV2::from_memo(
             &allocator,
@@ -342,7 +440,7 @@ mod tests {
     }
 
     #[rstest]
-    fn test_clawback_v2_recover_xck(
+    fn test_clawback_v2_recover_xch(
         #[values(false, true)] hinted: bool,
         #[values(false, true)] after_expiration: bool,
     ) -> anyhow::Result<()> {
@@ -360,7 +458,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, hinted);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         p2_alice.spend(
             &mut ctx,
@@ -369,23 +467,24 @@ mod tests {
         )?;
         let clawback_coin = Coin::new(alice.coin.coin_id(), clawback_puzzle_hash, 1);
 
-        sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+        sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
         clawback.recover_coin_spend(&mut ctx, clawback_coin, &p2_alice, Conditions::new())?;
 
         expect_spend(sim.spend_coins(ctx.take(), &[alice.sk]), !after_expiration);
 
         if !after_expiration {
-            assert!(sim
-                .coin_state(Coin::new(clawback_coin.coin_id(), alice.puzzle_hash, 1).coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(Coin::new(clawback_coin.coin_id(), alice.puzzle_hash, 1).coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
     }
 
     #[rstest]
-    fn test_clawback_v2_force_xck(
+    fn test_clawback_v2_force_xch(
         #[values(false, true)] hinted: bool,
         #[values(false, true)] after_expiration: bool,
     ) -> anyhow::Result<()> {
@@ -403,7 +502,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, hinted);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         p2_alice.spend(
             &mut ctx,
@@ -412,23 +511,24 @@ mod tests {
         )?;
         let clawback_coin = Coin::new(alice.coin.coin_id(), clawback_puzzle_hash, 1);
 
-        sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+        sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
         clawback.force_coin_spend(&mut ctx, clawback_coin, &p2_alice, Conditions::new())?;
 
         expect_spend(sim.spend_coins(ctx.take(), &[alice.sk]), !after_expiration);
 
         if !after_expiration {
-            assert!(sim
-                .coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
     }
 
     #[rstest]
-    fn test_clawback_v2_finish_xck(
+    fn test_clawback_v2_finish_xch(
         #[values(false, true)] hinted: bool,
         #[values(false, true)] after_expiration: bool,
     ) -> anyhow::Result<()> {
@@ -447,7 +547,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, hinted);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         p2_alice.spend(
             &mut ctx,
@@ -463,16 +563,17 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[bob.sk]), after_expiration);
 
         if after_expiration {
-            assert!(sim
-                .coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
     }
 
     #[rstest]
-    fn test_clawback_v2_push_through_xck(
+    fn test_clawback_v2_push_through_xch(
         #[values(false, true)] hinted: bool,
         #[values(false, true)] after_expiration: bool,
     ) -> anyhow::Result<()> {
@@ -490,7 +591,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, hinted);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         p2_alice.spend(
             &mut ctx,
@@ -506,9 +607,10 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[bob.sk]), after_expiration);
 
         if after_expiration {
-            assert!(sim
-                .coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(Coin::new(clawback_coin.coin_id(), bob.puzzle_hash, 1).coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
@@ -531,9 +633,10 @@ mod tests {
         let bob = sim.bls(0);
 
         let memos = ctx.hint(alice.puzzle_hash)?;
-        let (issue_cat, cats) = Cat::issue_with_coin(
+        let (issue_cat, cats) = Cat::single_issuance(
             &mut ctx,
             alice.coin.coin_id(),
+            None,
             1,
             Conditions::new().create_coin(alice.puzzle_hash, 1, memos),
         )?;
@@ -542,7 +645,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, true);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         let inner_spend = p2_alice.spend_with_conditions(
             &mut ctx,
@@ -552,7 +655,7 @@ mod tests {
 
         let clawback_cat = cat.child(clawback_puzzle_hash, 1);
 
-        sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+        sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
         let clawback_spend = clawback.recover_spend(&mut ctx, &p2_alice, Conditions::new())?;
         Cat::spend_all(&mut ctx, &[CatSpend::new(clawback_cat, clawback_spend)])?;
@@ -560,9 +663,10 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[alice.sk]), !after_expiration);
 
         if !after_expiration {
-            assert!(sim
-                .coin_state(clawback_cat.child(alice.puzzle_hash, 1).coin.coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(clawback_cat.child(alice.puzzle_hash, 1).coin.coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
@@ -585,9 +689,10 @@ mod tests {
         let bob = sim.bls(0);
 
         let memos = ctx.hint(alice.puzzle_hash)?;
-        let (issue_cat, cats) = Cat::issue_with_coin(
+        let (issue_cat, cats) = Cat::single_issuance(
             &mut ctx,
             alice.coin.coin_id(),
+            None,
             1,
             Conditions::new().create_coin(alice.puzzle_hash, 1, memos),
         )?;
@@ -596,7 +701,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, true);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         let inner_spend = p2_alice.spend_with_conditions(
             &mut ctx,
@@ -606,7 +711,7 @@ mod tests {
 
         let clawback_cat = cat.child(clawback_puzzle_hash, 1);
 
-        sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+        sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
         let clawback_spend = clawback.force_spend(&mut ctx, &p2_alice, Conditions::new())?;
         Cat::spend_all(&mut ctx, &[CatSpend::new(clawback_cat, clawback_spend)])?;
@@ -614,9 +719,10 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[alice.sk]), !after_expiration);
 
         if !after_expiration {
-            assert!(sim
-                .coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
@@ -640,9 +746,10 @@ mod tests {
         let p2_bob = StandardLayer::new(bob.pk);
 
         let memos = ctx.hint(alice.puzzle_hash)?;
-        let (issue_cat, cats) = Cat::issue_with_coin(
+        let (issue_cat, cats) = Cat::single_issuance(
             &mut ctx,
             alice.coin.coin_id(),
+            None,
             1,
             Conditions::new().create_coin(alice.puzzle_hash, 1, memos),
         )?;
@@ -655,7 +762,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, true);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         let inner_spend = p2_alice.spend_with_conditions(
             &mut ctx,
@@ -673,9 +780,10 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[bob.sk]), after_expiration);
 
         if after_expiration {
-            assert!(sim
-                .coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())
@@ -698,9 +806,10 @@ mod tests {
         let bob = sim.bls(0);
 
         let memos = ctx.hint(alice.puzzle_hash)?;
-        let (issue_cat, cats) = Cat::issue_with_coin(
+        let (issue_cat, cats) = Cat::single_issuance(
             &mut ctx,
             alice.coin.coin_id(),
+            None,
             1,
             Conditions::new().create_coin(alice.puzzle_hash, 1, memos),
         )?;
@@ -713,7 +822,7 @@ mod tests {
 
         let clawback = ClawbackV2::new(alice.puzzle_hash, bob.puzzle_hash, 100, 1, true);
         let clawback_puzzle_hash = clawback.tree_hash().into();
-        let memos = ctx.memos(&klvm_list!(bob.puzzle_hash, clawback.memo()))?;
+        let memos = ctx.memos(&clvk_list!(bob.puzzle_hash, clawback.memo()))?;
 
         let inner_spend = p2_alice.spend_with_conditions(
             &mut ctx,
@@ -731,9 +840,10 @@ mod tests {
         expect_spend(sim.spend_coins(ctx.take(), &[]), after_expiration);
 
         if after_expiration {
-            assert!(sim
-                .coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
-                .is_some());
+            assert!(
+                sim.coin_state(clawback_cat.child(bob.puzzle_hash, 1).coin.coin_id())
+                    .is_some()
+            );
         }
 
         Ok(())

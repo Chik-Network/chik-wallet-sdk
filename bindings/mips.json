@@ -4,17 +4,26 @@
     "new": true,
     "fields": {
       "coin": "Coin",
-      "launcher_id": "Bytes32",
       "proof": "Proof",
-      "custody_hash": "TreeHash"
+      "info": "VaultInfo"
     },
     "methods": {
       "child": {
         "args": {
-          "custody_hash": "TreeHash"
+          "custody_hash": "TreeHash",
+          "amount": "u64"
         },
         "return": "Vault"
       }
+    }
+  },
+  "VaultInfo": {
+    "type": "class",
+    "new": true,
+    "remote": true,
+    "fields": {
+      "launcher_id": "Bytes32",
+      "custody_hash": "TreeHash"
     }
   },
   "MemberConfig": {
@@ -79,7 +88,8 @@
     "type": "function",
     "args": {
       "config": "MemberConfig",
-      "public_key": "PublicKey"
+      "public_key": "PublicKey",
+      "fast_forward": "bool"
     },
     "return": "TreeHash"
   },
@@ -96,7 +106,8 @@
     "type": "function",
     "args": {
       "config": "MemberConfig",
-      "launcher_id": "Bytes32"
+      "launcher_id": "Bytes32",
+      "fast_forward": "bool"
     },
     "return": "TreeHash"
   },
@@ -105,6 +116,15 @@
     "args": {
       "config": "MemberConfig",
       "fixed_puzzle_hash": "Bytes32"
+    },
+    "return": "TreeHash"
+  },
+  "eip712_member_hash": {
+    "type": "function",
+    "args": {
+      "config": "MemberConfig",
+      "genesis_challenge": "Bytes32",
+      "public_key": "K1PublicKey"
     },
     "return": "TreeHash"
   },
@@ -160,6 +180,10 @@
     "type": "function",
     "return": "Restriction"
   },
+  "force_singleton_recreation_restriction": {
+    "type": "function",
+    "return": "Restriction"
+  },
   "prevent_vault_side_effects_restriction": {
     "type": "function",
     "return": "Vec<Restriction>"
@@ -178,6 +202,19 @@
           "vault": "Vault"
         }
       },
+      "dry_run": {
+        "args": {
+          "vault": "Vault"
+        },
+        "return": "VaultDryRun"
+      },
+      "dry_run_with_controllers": {
+        "args": {
+          "vault": "Vault",
+          "controllers": "Vec<VaultDryRun>"
+        },
+        "return": "VaultDryRun"
+      },
       "m_of_n": {
         "args": {
           "config": "MemberConfig",
@@ -193,6 +230,15 @@
           "fast_forward": "bool"
         }
       },
+      "eip712_member": {
+        "args": {
+          "config": "MemberConfig",
+          "genesis_challenge": "Bytes32",
+          "public_key": "K1PublicKey",
+          "signed_hash": "Bytes32",
+          "signature": "K1Signature"
+        }
+      },
       "r1_member": {
         "args": {
           "config": "MemberConfig",
@@ -204,7 +250,8 @@
       "bls_member": {
         "args": {
           "config": "MemberConfig",
-          "public_key": "PublicKey"
+          "public_key": "PublicKey",
+          "fast_forward": "bool"
         }
       },
       "passkey_member": {
@@ -222,6 +269,7 @@
         "args": {
           "config": "MemberConfig",
           "launcher_id": "Bytes32",
+          "fast_forward": "bool",
           "singleton_inner_puzzle_hash": "Bytes32",
           "singleton_amount": "u64"
         }
@@ -257,8 +305,25 @@
           "condition_opcode": "u16"
         }
       },
+      "force_singleton_recreation": {},
       "prevent_multiple_create_coins": {},
       "prevent_vault_side_effects": {}
+    }
+  },
+  "VaultDryRun": {
+    "type": "class",
+    "methods": {
+      "vault": {
+        "return": "Vault"
+      },
+      "cost_margin": {
+        "return": "u64"
+      },
+      "spend": {
+        "args": {
+          "delegated_spend": "Spend"
+        }
+      }
     }
   },
   "VaultMint": {
@@ -282,6 +347,11 @@
     "new": true,
     "fields": {
       "inner_puzzle": "InnerPuzzleMemo"
+    },
+    "methods": {
+      "inner_puzzle_hash": {
+        "return": "TreeHash"
+      }
     }
   },
   "InnerPuzzleMemo": {
@@ -291,6 +361,14 @@
       "nonce": "u32",
       "restrictions": "Vec<RestrictionMemo>",
       "kind": "MemoKind"
+    },
+    "methods": {
+      "inner_puzzle_hash": {
+        "args": {
+          "top_level": "bool"
+        },
+        "return": "TreeHash"
+      }
     }
   },
   "RestrictionMemo": {
@@ -302,27 +380,23 @@
       "memo": "Program"
     },
     "methods": {
-      "force_1_of_2_restricted_variable": {
-        "type": "factory",
+      "parse": {
         "args": {
-          "klvm": "Klvm",
-          "left_side_subtree_hash": "Bytes32",
-          "nonce": "u32",
-          "member_validator_list_hash": "Bytes32",
-          "delegated_puzzle_validator_list_hash": "Bytes32"
-        }
+          "ctx": "MipsMemoContext"
+        },
+        "return": "Option<ParsedRestriction>"
       },
       "enforce_delegated_puzzle_wrappers": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "wrapper_memos": "Vec<WrapperMemo>"
         }
       },
       "timelock": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "seconds": "u64",
           "reveal": "bool"
         }
@@ -337,10 +411,25 @@
       "memo": "Program"
     },
     "methods": {
+      "parse": {
+        "args": {
+          "ctx": "MipsMemoContext"
+        },
+        "return": "Option<ParsedWrapper>"
+      },
+      "force_1_of_2_restricted_variable": {
+        "type": "factory",
+        "args": {
+          "clvk": "Clvk",
+          "left_side_subtree_hash": "Bytes32",
+          "nonce": "u32",
+          "restrictions": "Vec<RestrictionMemo>"
+        }
+      },
       "prevent_vault_side_effects": {
         "type": "static",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "reveal": "bool"
         },
         "return": "Vec<WrapperMemo>"
@@ -348,25 +437,31 @@
       "force_coin_announcement": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm"
+          "clvk": "Clvk"
         }
       },
       "force_coin_message": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm"
+          "clvk": "Clvk"
         }
       },
       "prevent_multiple_create_coins": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm"
+          "clvk": "Clvk"
+        }
+      },
+      "force_singleton_recreation": {
+        "type": "factory",
+        "args": {
+          "clvk": "Clvk"
         }
       },
       "timelock": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "seconds": "u64",
           "reveal": "bool"
         }
@@ -374,7 +469,7 @@
       "prevent_condition_opcode": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "opcode": "u16",
           "reveal": "bool"
         }
@@ -387,8 +482,7 @@
     "fields": {
       "left_side_subtree_hash": "Bytes32",
       "nonce": "u32",
-      "member_validator_list_hash": "Bytes32",
-      "delegated_puzzle_validator_list_hash": "Bytes32"
+      "restrictions": "Vec<RestrictionMemo>"
     }
   },
   "MemoKind": {
@@ -411,6 +505,9 @@
       },
       "as_m_of_n": {
         "return": "Option<MofNMemo>"
+      },
+      "inner_puzzle_hash": {
+        "return": "TreeHash"
       }
     }
   },
@@ -422,10 +519,16 @@
       "memo": "Program"
     },
     "methods": {
+      "parse": {
+        "args": {
+          "ctx": "MipsMemoContext"
+        },
+        "return": "Option<ParsedMember>"
+      },
       "k1": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "public_key": "K1PublicKey",
           "fast_forward": "bool",
           "reveal": "bool"
@@ -434,7 +537,7 @@
       "r1": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "public_key": "R1PublicKey",
           "fast_forward": "bool",
           "reveal": "bool"
@@ -443,8 +546,9 @@
       "bls": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "public_key": "PublicKey",
+          "fast_forward": "bool",
           "taproot": "bool",
           "reveal": "bool"
         }
@@ -452,7 +556,7 @@
       "passkey": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "public_key": "R1PublicKey",
           "fast_forward": "bool",
           "reveal": "bool"
@@ -461,15 +565,16 @@
       "singleton": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "launcher_id": "Bytes32",
+          "fast_forward": "bool",
           "reveal": "bool"
         }
       },
       "fixed_puzzle": {
         "type": "factory",
         "args": {
-          "klvm": "Klvm",
+          "clvk": "Clvk",
           "puzzle_hash": "Bytes32",
           "reveal": "bool"
         }
@@ -482,6 +587,129 @@
     "fields": {
       "required": "u32",
       "items": "Vec<InnerPuzzleMemo>"
+    },
+    "methods": {
+      "inner_puzzle_hash": {
+        "return": "TreeHash"
+      }
+    }
+  },
+  "MipsMemoContext": {
+    "type": "class",
+    "methods": {
+      "new": {
+        "type": "constructor"
+      },
+      "add_k1": {
+        "args": {
+          "public_key": "K1PublicKey"
+        }
+      },
+      "add_r1": {
+        "args": {
+          "public_key": "R1PublicKey"
+        }
+      },
+      "add_bls": {
+        "args": {
+          "public_key": "PublicKey"
+        }
+      },
+      "add_hash": {
+        "args": {
+          "hash": "Bytes32"
+        }
+      },
+      "add_timelock": {
+        "args": {
+          "timelock": "u64"
+        }
+      },
+      "add_opcode": {
+        "args": {
+          "opcode": "u16"
+        }
+      },
+      "add_singleton_mode": {
+        "args": {
+          "mode": "u8"
+        }
+      }
+    }
+  },
+  "ParsedMember": {
+    "type": "class",
+    "methods": {
+      "as_k1": {
+        "return": "Option<K1PublicKey>"
+      },
+      "as_r1": {
+        "return": "Option<R1PublicKey>"
+      },
+      "as_bls": {
+        "return": "Option<PublicKey>"
+      },
+      "as_bls_taproot": {
+        "return": "Option<PublicKey>"
+      },
+      "as_passkey": {
+        "return": "Option<R1PublicKey>"
+      },
+      "as_singleton": {
+        "return": "Option<Bytes32>"
+      },
+      "singleton_mode": {
+        "return": "Option<u8>"
+      },
+      "as_fixed_puzzle": {
+        "return": "Option<Bytes32>"
+      },
+      "as_custom": {
+        "return": "Option<Program>"
+      },
+      "fast_forward": {
+        "return": "bool"
+      }
+    }
+  },
+  "ParsedRestriction": {
+    "type": "class",
+    "methods": {
+      "as_force_1_of_2_restricted_variable": {
+        "return": "Option<Force1of2RestrictedVariableMemo>"
+      },
+      "as_enforce_delegated_puzzle_wrappers": {
+        "return": "Option<Vec<WrapperMemo>>"
+      },
+      "as_timelock": {
+        "return": "Option<u64>"
+      }
+    }
+  },
+  "ParsedWrapper": {
+    "type": "class",
+    "methods": {
+      "is_force_coin_announcement": {
+        "return": "bool"
+      },
+      "is_force_coin_message": {
+        "return": "bool"
+      },
+      "is_force_singleton_recreation": {
+        "return": "bool"
+      },
+      "as_prevent_condition_opcode": {
+        "return": "Option<u16>"
+      },
+      "is_prevent_multiple_create_coins": {
+        "return": "bool"
+      },
+      "as_timelock": {
+        "return": "Option<u64>"
+      },
+      "as_force_1_of_2_restricted_variable": {
+        "return": "Option<Force1of2RestrictedVariableMemo>"
+      }
     }
   }
 }

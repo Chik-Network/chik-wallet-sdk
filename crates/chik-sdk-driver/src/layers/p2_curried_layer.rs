@@ -1,13 +1,17 @@
 use chik_protocol::Bytes32;
-use chik_sdk_types::puzzles::{P2CurriedArgs, P2CurriedSolution, P2_CURRIED_PUZZLE_HASH};
-use klvm_traits::FromKlvm;
-use klvmr::{Allocator, NodePtr};
+use chik_sdk_types::puzzles::{P2_CURRIED_PUZZLE_HASH, P2CurriedArgs, P2CurriedSolution};
+use clvk_traits::FromClvk;
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
-/// The p2 curried [`Layer`] allows for .
+/// The p2 curried [`Layer`] commits to the hash of a puzzle, which is revealed when spending.
+///
+/// The solution contains the puzzle and its solution. The spend fails unless the tree hash of
+/// the puzzle matches the curried puzzle hash, in which case the puzzle is run with the solution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P2CurriedLayer {
+    /// The tree hash of the puzzle that must be revealed to spend the coin.
     pub puzzle_hash: Bytes32,
 }
 
@@ -23,7 +27,7 @@ impl Layer for P2CurriedLayer {
             return Ok(None);
         }
 
-        let args = P2CurriedArgs::from_klvm(allocator, puzzle.args)?;
+        let args = P2CurriedArgs::from_clvk(allocator, puzzle.args)?;
 
         Ok(Some(Self {
             puzzle_hash: args.puzzle_hash,
@@ -34,7 +38,7 @@ impl Layer for P2CurriedLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(P2CurriedSolution::<NodePtr, NodePtr>::from_klvm(
+        Ok(P2CurriedSolution::<NodePtr, NodePtr>::from_clvk(
             allocator, solution,
         )?)
     }

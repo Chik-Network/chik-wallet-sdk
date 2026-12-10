@@ -1,11 +1,11 @@
 use chik_puzzle_types::standard::StandardSolution;
 use chik_sdk_types::{
-    puzzles::{WriterLayerArgs, WriterLayerSolution, WRITER_LAYER_PUZZLE_HASH},
     Conditions,
+    puzzles::{WRITER_LAYER_PUZZLE_HASH, WriterLayerArgs, WriterLayerSolution},
 };
-use klvm_traits::{klvm_quote, FromKlvm};
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, clvk_quote};
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, Spend, SpendContext, StandardLayer};
 
@@ -18,6 +18,7 @@ pub struct WriterLayer<I> {
 }
 
 impl<I> WriterLayer<I> {
+    /// Creates a [`WriterLayer`] around the inner puzzle.
     pub fn new(inner_puzzle: I) -> Self {
         Self { inner_puzzle }
     }
@@ -38,7 +39,7 @@ where
             return Ok(None);
         }
 
-        let args = WriterLayerArgs::<NodePtr>::from_klvm(allocator, puzzle.args)?;
+        let args = WriterLayerArgs::<NodePtr>::from_clvk(allocator, puzzle.args)?;
 
         let Some(inner_puzzle) =
             I::parse_puzzle(allocator, Puzzle::parse(allocator, args.inner_puzzle))?
@@ -54,7 +55,7 @@ where
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
         let inner_solution =
-            WriterLayerSolution::<NodePtr>::from_klvm(allocator, solution)?.inner_solution;
+            WriterLayerSolution::<NodePtr>::from_clvk(allocator, solution)?.inner_solution;
 
         I::parse_solution(allocator, inner_solution)
     }
@@ -88,12 +89,14 @@ where
 }
 
 impl WriterLayer<StandardLayer> {
+    /// Creates a [`Spend`] that outputs the conditions through the standard inner puzzle, which
+    /// requires a signature from its synthetic key.
     pub fn spend(
         self,
         ctx: &mut SpendContext,
         output_conditions: Conditions,
     ) -> Result<Spend, DriverError> {
-        let dp = ctx.alloc(&klvm_quote!(output_conditions))?;
+        let dp = ctx.alloc(&clvk_quote!(output_conditions))?;
         let solution = self.construct_solution(
             ctx,
             StandardSolution {

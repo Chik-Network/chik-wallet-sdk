@@ -5,81 +5,81 @@ use chik_bls::PublicKey;
 use chik_protocol::{Bytes, Bytes32};
 use chik_sdk_driver::SpendContext;
 use chik_sdk_types::conditions::{self, Memos, TradePrice};
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvmr::NodePtr;
+use clvk_traits::{FromClvk, ToClvk};
+use clvkr::NodePtr;
 use paste::paste;
 
-use crate::{Klvm, Program};
+use crate::{Clvk, Program};
 
 trait Convert<T> {
-    fn convert(self, klvm: &Arc<Mutex<SpendContext>>) -> Result<T>;
+    fn convert(self, clvk: &Arc<Mutex<SpendContext>>) -> Result<T>;
 }
 
 impl Convert<Program> for NodePtr {
-    fn convert(self, klvm: &Arc<Mutex<SpendContext>>) -> Result<Program> {
-        Ok(Program(klvm.clone(), self))
+    fn convert(self, clvk: &Arc<Mutex<SpendContext>>) -> Result<Program> {
+        Ok(Program(clvk.clone(), self))
     }
 }
 
 impl Convert<NodePtr> for Program {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<NodePtr> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<NodePtr> {
         Ok(self.1)
     }
 }
 
 impl Convert<PublicKey> for PublicKey {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<PublicKey> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<PublicKey> {
         Ok(self)
     }
 }
 
 impl Convert<Bytes> for Bytes {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<Bytes> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<Bytes> {
         Ok(self)
     }
 }
 
 impl Convert<Bytes32> for Bytes32 {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<Bytes32> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<Bytes32> {
         Ok(self)
     }
 }
 
 impl Convert<u64> for u64 {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<u64> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<u64> {
         Ok(self)
     }
 }
 
 impl Convert<u32> for u32 {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<u32> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<u32> {
         Ok(self)
     }
 }
 
 impl Convert<u8> for u8 {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<u8> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<u8> {
         Ok(self)
     }
 }
 
 impl Convert<TradePrice> for TradePrice {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<TradePrice> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<TradePrice> {
         Ok(self)
     }
 }
 
 impl Convert<Memos<NodePtr>> for Option<Program> {
-    fn convert(self, _klvm: &Arc<Mutex<SpendContext>>) -> Result<Memos<NodePtr>> {
+    fn convert(self, _clvk: &Arc<Mutex<SpendContext>>) -> Result<Memos<NodePtr>> {
         Ok(self.map_or(Memos::None, |program| Memos::Some(program.1)))
     }
 }
 
 impl Convert<Option<Program>> for Memos<NodePtr> {
-    fn convert(self, klvm: &Arc<Mutex<SpendContext>>) -> Result<Option<Program>> {
+    fn convert(self, clvk: &Arc<Mutex<SpendContext>>) -> Result<Option<Program>> {
         Ok(match self {
             Memos::None => None,
-            Memos::Some(value) => Some(Program(klvm.clone(), value)),
+            Memos::Some(value) => Some(Program(clvk.clone(), value)),
         })
     }
 }
@@ -88,9 +88,9 @@ impl<T, U> Convert<Vec<U>> for Vec<T>
 where
     T: Convert<U>,
 {
-    fn convert(self, klvm: &Arc<Mutex<SpendContext>>) -> Result<Vec<U>> {
+    fn convert(self, clvk: &Arc<Mutex<SpendContext>>) -> Result<Vec<U>> {
         self.into_iter()
-            .map(|value| T::convert(value, klvm))
+            .map(|value| T::convert(value, clvk))
             .collect()
     }
 }
@@ -99,8 +99,8 @@ impl<T, U> Convert<Option<U>> for Option<T>
 where
     T: Convert<U>,
 {
-    fn convert(self, klvm: &Arc<Mutex<SpendContext>>) -> Result<Option<U>> {
-        self.map(|value| T::convert(value, klvm)).transpose()
+    fn convert(self, clvk: &Arc<Mutex<SpendContext>>) -> Result<Option<U>> {
+        self.map(|value| T::convert(value, clvk)).transpose()
     }
 }
 
@@ -112,12 +112,12 @@ macro_rules! conditions {
         } )*
 
         $( paste! {
-            impl Klvm {
+            impl Clvk {
                 pub fn $function( &self, $( $name: $ty ),* ) -> Result<Program> {
                     let mut ctx = self.0.lock().unwrap();
                     $( let $name = Convert::convert($name, &self.0)?; )*
                     let ptr = conditions::$condition $( ::< $( $generic ),* > )? ::new( $( $name ),* )
-                    .to_klvm(&mut **ctx)?;
+                    .to_clvk(&mut **ctx)?;
                     Ok(Program(self.0.clone(), ptr))
                 }
             }
@@ -127,7 +127,7 @@ macro_rules! conditions {
                 pub fn [< parse_ $function >]( &self ) -> Result<Option<$condition>> {
                     let ctx = self.0.lock().unwrap();
 
-                    let Some(condition) = conditions::$condition $( ::< $( $generic ),* > )? ::from_klvm(&**ctx, self.1).ok() else {
+                    let Some(condition) = conditions::$condition $( ::< $( $generic ),* > )? ::from_clvk(&**ctx, self.1).ok() else {
                         return Ok(None);
                     };
 
@@ -258,7 +258,7 @@ conditions!(
     UpdateNftMetadata<NodePtr, NodePtr> {
         update_nft_metadata(updater_puzzle_reveal: Program, updater_solution: Program)
     },
-    UpdateDataStoreMerkleRoot {
-        update_data_store_merkle_root(new_merkle_root: Bytes32, memos: Vec<Bytes>)
+    UpdateDatastoreMerkleRoot {
+        update_datastore_merkle_root(new_merkle_root: Bytes32, memos: Vec<Bytes>)
     },
 );

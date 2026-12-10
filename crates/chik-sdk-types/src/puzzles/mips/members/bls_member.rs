@@ -1,19 +1,43 @@
 use std::borrow::Cow;
 
 use chik_bls::PublicKey;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{BLS_MEMBER, BLS_MEMBER_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS BLS member puzzle, which approves a delegated puzzle hash with a
+/// BLS signature.
+///
+/// It outputs an `AGG_SIG_ME` condition that requires `public_key` to sign the delegated puzzle
+/// hash, so the signature is bound to the coin being spent. It has no solution of its own.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+///
+/// ## Example
+///
+/// ```rust
+/// # use chik_bls::PublicKey;
+/// # use chik_sdk_types::{Mod, puzzles::{BlsMember, BlsMemberPuzzleAssert}};
+/// let public_key = PublicKey::default();
+///
+/// // The two variants have different puzzles, so they have different hashes.
+/// assert_ne!(
+///     BlsMember::new(public_key).curry_tree_hash(),
+///     BlsMemberPuzzleAssert::new(public_key).curry_tree_hash()
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct BlsMember {
+    /// The public key that must sign the delegated puzzle hash.
     pub public_key: PublicKey,
 }
 
 impl BlsMember {
+    /// Creates a new [`BlsMember`] from the public key.
     pub fn new(public_key: PublicKey) -> Self {
         Self { public_key }
     }
@@ -25,17 +49,6 @@ impl Mod for BlsMember {
     }
 
     fn mod_hash() -> TreeHash {
-        BLS_MEMBER_HASH
+        BLS_MEMBER_HASH.into()
     }
 }
-
-pub const BLS_MEMBER: [u8; 41] = hex!(
-    "
-    ff02ffff01ff04ffff04ff02ffff04ff05ffff04ff0bff80808080ff8080ffff
-    04ffff0132ff018080
-    "
-);
-
-pub const BLS_MEMBER_HASH: TreeHash = TreeHash::new(hex!(
-    "21a3ae8b3ce64d41ca98d6d8df8f465c9e1bfb19ab40284a5da8479ba7fade78"
-));

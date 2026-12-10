@@ -1,10 +1,34 @@
 use std::{cmp::Ordering, fmt};
 
+use clvk_traits::{FromClvk, FromClvkError, ToClvk, ToClvkError};
+use clvk_utils::{ToTreeHash, TreeHash, tree_hash};
+use clvkr::{Allocator, NodePtr};
 use hex_literal::hex;
-use klvm_traits::{FromKlvm, FromKlvmError, ToKlvm, ToKlvmError};
-use klvm_utils::{tree_hash, ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
 
+/// A [`NodePtr`] along with its precomputed tree hash.
+///
+/// This is useful for values like NFT metadata, which are needed both as CLVK (to construct the
+/// puzzle) and as a hash (to calculate the puzzle hash), without rehashing them each time.
+///
+/// Equality and ordering only compare the tree hash, so two pointers to equal values are equal.
+/// The pointer is only valid in the [`Allocator`] it was created in.
+///
+/// # Example
+///
+/// ```
+/// use chik_sdk_driver::{HashedPtr, SpendContext};
+/// use clvk_utils::tree_hash;
+///
+/// let mut ctx = SpendContext::new();
+///
+/// let hashed = ctx.alloc_hashed(&"hello")?;
+/// assert_eq!(hashed.tree_hash(), tree_hash(&ctx, hashed.ptr()));
+///
+/// // Values are compared by their tree hash
+/// let ptr = ctx.alloc(&"hello")?;
+/// assert_eq!(HashedPtr::from_ptr(&ctx, ptr), hashed);
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 #[derive(Clone, Copy, Eq)]
 pub struct HashedPtr {
     ptr: NodePtr,
@@ -12,6 +36,7 @@ pub struct HashedPtr {
 }
 
 impl HashedPtr {
+    /// The nil atom, along with its tree hash.
     pub const NIL: Self = Self {
         ptr: NodePtr::NIL,
         tree_hash: TreeHash::new(hex!(
@@ -19,18 +44,25 @@ impl HashedPtr {
         )),
     };
 
+    /// Creates a [`HashedPtr`] from a pointer and a tree hash, which isn't checked.
+    ///
+    /// The tree hash must be the hash of the value that the pointer refers to, otherwise the
+    /// puzzle hashes calculated from it will be wrong. Use [`HashedPtr::from_ptr`] to calculate it.
     pub fn new(ptr: NodePtr, tree_hash: TreeHash) -> Self {
         Self { ptr, tree_hash }
     }
 
+    /// Creates a [`HashedPtr`] by calculating the tree hash of the value in the allocator.
     pub fn from_ptr(allocator: &Allocator, ptr: NodePtr) -> Self {
         Self::new(ptr, tree_hash(allocator, ptr))
     }
 
+    /// The pointer to the value.
     pub fn ptr(&self) -> NodePtr {
         self.ptr
     }
 
+    /// The tree hash of the value.
     pub fn tree_hash(&self) -> TreeHash {
         self.tree_hash
     }
@@ -54,6 +86,7 @@ impl PartialEq for HashedPtr {
     }
 }
 
+#[allow(clippy::non_canonical_partial_ord_impl)] // TODO: Fix this
 impl PartialOrd for HashedPtr {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.tree_hash.cmp(&other.tree_hash))
@@ -66,14 +99,14 @@ impl Ord for HashedPtr {
     }
 }
 
-impl ToKlvm<Allocator> for HashedPtr {
-    fn to_klvm(&self, _encoder: &mut Allocator) -> Result<NodePtr, ToKlvmError> {
+impl ToClvk<Allocator> for HashedPtr {
+    fn to_clvk(&self, _encoder: &mut Allocator) -> Result<NodePtr, ToClvkError> {
         Ok(self.ptr)
     }
 }
 
-impl FromKlvm<Allocator> for HashedPtr {
-    fn from_klvm(decoder: &Allocator, node: NodePtr) -> Result<Self, FromKlvmError> {
+impl FromClvk<Allocator> for HashedPtr {
+    fn from_clvk(decoder: &Allocator, node: NodePtr) -> Result<Self, FromClvkError> {
         Ok(Self::from_ptr(decoder, node))
     }
 }
@@ -106,7 +139,7 @@ mod tests {
     fn test_hashed_ptr() -> anyhow::Result<()> {
         let mut allocator = Allocator::new();
 
-        let ptr = ["Hello", " ", "world", "!"].to_klvm(&mut allocator)?;
+        let ptr = ["Hello", " ", "world", "!"].to_clvk(&mut allocator)?;
         let hashed_ptr = HashedPtr::from_ptr(&allocator, ptr);
         assert_eq!(hashed_ptr.ptr(), ptr);
         assert_eq!(hashed_ptr.tree_hash(), tree_hash(&allocator, ptr));
@@ -120,13 +153,13 @@ mod tests {
     fn test_hashed_ptr_roundtrip() -> anyhow::Result<()> {
         let mut allocator = Allocator::new();
 
-        let ptr = "hello".to_klvm(&mut allocator)?;
+        let ptr = "hello".to_clvk(&mut allocator)?;
         let hashed_ptr = HashedPtr::from_ptr(&allocator, ptr);
 
-        let new_ptr = hashed_ptr.to_klvm(&mut allocator)?;
+        let new_ptr = hashed_ptr.to_clvk(&mut allocator)?;
         assert_eq!(ptr, new_ptr);
 
-        let new_hashed_ptr = HashedPtr::from_klvm(&allocator, new_ptr)?;
+        let new_hashed_ptr = HashedPtr::from_clvk(&allocator, new_ptr)?;
         assert_eq!(hashed_ptr, new_hashed_ptr);
 
         Ok(())
@@ -136,7 +169,7 @@ mod tests {
     fn test_hashed_ptr_to_treehash() -> anyhow::Result<()> {
         let mut allocator = Allocator::new();
 
-        let ptr = "hello".to_klvm(&mut allocator)?;
+        let ptr = "hello".to_clvk(&mut allocator)?;
         let hashed_ptr = HashedPtr::from_ptr(&allocator, ptr);
         let tree_hash = ToTreeHash::tree_hash(&hashed_ptr);
         assert_eq!(tree_hash, hashed_ptr.tree_hash());
@@ -151,7 +184,7 @@ mod tests {
         let mut ptrs = Vec::new();
 
         for i in 0..5 {
-            let ptr = i.to_klvm(&mut allocator)?;
+            let ptr = i.to_clvk(&mut allocator)?;
             ptrs.push(HashedPtr::from_ptr(&allocator, ptr));
         }
 

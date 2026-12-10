@@ -2,30 +2,35 @@ use crate::Spend;
 
 use super::Cat;
 
+/// A [`Cat`] paired with the inner spend to use for it, as passed to [`Cat::spend_all`].
 #[derive(Debug, Clone, Copy)]
 pub struct CatSpend {
+    /// The CAT coin being spent.
     pub cat: Cat,
-    pub inner_spend: Spend,
-    pub extra_delta: i64,
-    pub revoke: bool,
+    /// The spend of the p2 puzzle, or of the hidden puzzle if [`hidden`](Self::hidden) is set.
+    pub spend: Spend,
+    /// Whether to spend the hidden puzzle of the [`RevocationLayer`](crate::RevocationLayer)
+    /// instead of the p2 puzzle. Only valid for revocable CATs.
+    pub hidden: bool,
 }
 
 impl CatSpend {
-    pub fn new(cat: Cat, inner_spend: Spend) -> Self {
+    /// Creates a normal spend of the CAT's p2 puzzle.
+    pub fn new(cat: Cat, spend: Spend) -> Self {
         Self {
             cat,
-            inner_spend,
-            extra_delta: 0,
-            revoke: false,
+            spend,
+            hidden: false,
         }
     }
 
-    pub fn with_extra_delta(cat: Cat, inner_spend: Spend, extra_delta: i64) -> Self {
+    /// Creates a revocation spend, where `spend` is a spend of the hidden puzzle
+    /// whose hash is [`CatInfo::hidden_puzzle_hash`](crate::CatInfo::hidden_puzzle_hash).
+    pub fn revoke(cat: Cat, spend: Spend) -> Self {
         Self {
             cat,
-            inner_spend,
-            extra_delta,
-            revoke: false,
+            spend,
+            hidden: true,
         }
     }
 }

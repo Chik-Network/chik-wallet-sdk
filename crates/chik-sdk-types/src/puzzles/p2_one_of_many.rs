@@ -1,19 +1,49 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{P2_1_OF_N, P2_1_OF_N_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::{MerkleProof, Mod};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the `p2_1_of_n` puzzle, which lets a coin be spent by any one of a set
+/// of puzzles.
+///
+/// The puzzle hashes are the leaves of a [`MerkleTree`](crate::MerkleTree), and only its root is
+/// curried in. To spend the coin, the solution reveals one of the puzzles along with its
+/// [`MerkleProof`], and the puzzle is run with the given solution.
+///
+/// ## Example
+///
+/// ```rust
+/// # use chik_protocol::Bytes32;
+/// # use chik_sdk_types::{MerkleTree, Mod, puzzles::{P2OneOfManyArgs, P2OneOfManySolution}};
+/// # use clvk_traits::clvk_quote;
+/// # use clvk_utils::ToTreeHash;
+/// # use clvkr::NodePtr;
+/// // A puzzle that always returns nil, and another puzzle hash that can also spend the coin.
+/// let puzzle = clvk_quote!(());
+/// let puzzle_hash: Bytes32 = puzzle.tree_hash().into();
+/// let other_puzzle_hash = Bytes32::new([1; 32]);
+///
+/// let merkle_tree = MerkleTree::new(&[puzzle_hash, other_puzzle_hash]);
+/// let args = P2OneOfManyArgs::new(merkle_tree.root());
+/// # let _ = args.curry_tree_hash();
+///
+/// let proof = merkle_tree.proof(puzzle_hash).expect("the puzzle hash is a leaf");
+/// let solution = P2OneOfManySolution::new(proof, puzzle, NodePtr::NIL);
+/// # let _ = solution;
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct P2OneOfManyArgs {
+    /// The root of the merkle tree of puzzle hashes that can spend the coin.
     pub merkle_root: Bytes32,
 }
 
 impl P2OneOfManyArgs {
+    /// Creates new [`P2OneOfManyArgs`] from the merkle root.
     pub fn new(merkle_root: Bytes32) -> Self {
         Self { merkle_root }
     }
@@ -21,59 +51,33 @@ impl P2OneOfManyArgs {
 
 impl Mod for P2OneOfManyArgs {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&P2_ONE_OF_MANY_PUZZLE)
+        Cow::Borrowed(&P2_1_OF_N)
     }
 
     fn mod_hash() -> TreeHash {
-        P2_ONE_OF_MANY_PUZZLE_HASH
+        P2_1_OF_N_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The solution for the `p2_1_of_n` puzzle. See [`P2OneOfManyArgs`].
+#[derive(Debug, Clone, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct P2OneOfManySolution<P, S> {
+    /// The proof that the tree hash of `puzzle` is a leaf of the merkle tree.
     pub merkle_proof: MerkleProof,
+    /// The puzzle to run.
     pub puzzle: P,
+    /// The solution to run the puzzle with.
     pub solution: S,
 }
 
 impl<P, S> P2OneOfManySolution<P, S> {
+    /// Creates a new [`P2OneOfManySolution`] from the merkle proof, puzzle, and solution.
     pub fn new(merkle_proof: MerkleProof, puzzle: P, solution: S) -> Self {
         Self {
             merkle_proof,
             puzzle,
             solution,
         }
-    }
-}
-
-pub const P2_ONE_OF_MANY_PUZZLE: [u8; 280] = hex!(
-    "
-    ff02ffff01ff02ffff03ffff09ff05ffff02ff06ffff04ff02ffff04ffff0bff
-    ff0101ffff02ff04ffff04ff02ffff04ff17ff8080808080ffff04ff0bff8080
-    80808080ffff01ff02ff17ff2f80ffff01ff088080ff0180ffff04ffff01ffff
-    02ffff03ffff07ff0580ffff01ff0bffff0102ffff02ff04ffff04ff02ffff04
-    ff09ff80808080ffff02ff04ffff04ff02ffff04ff0dff8080808080ffff01ff
-    0bffff0101ff058080ff0180ff02ffff03ff1bffff01ff02ff06ffff04ff02ff
-    ff04ffff02ffff03ffff18ffff0101ff1380ffff01ff0bffff0102ff2bff0580
-    ffff01ff0bffff0102ff05ff2b8080ff0180ffff04ffff04ffff17ff13ffff01
-    81ff80ff3b80ff8080808080ffff010580ff0180ff018080
-    "
-);
-
-pub const P2_ONE_OF_MANY_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "46b29fd87fbeb6737600c4543931222a6c1ed3db6fa5601a3ca284a9f4efe780"
-));
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    use crate::assert_puzzle_hash;
-
-    #[test]
-    fn test_puzzle_hash() -> anyhow::Result<()> {
-        assert_puzzle_hash!(P2_ONE_OF_MANY_PUZZLE => P2_ONE_OF_MANY_PUZZLE_HASH);
-        Ok(())
     }
 }

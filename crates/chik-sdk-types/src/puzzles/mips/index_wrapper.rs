@@ -1,28 +1,36 @@
 use std::borrow::Cow;
 
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
-pub struct IndexWrapperArgs<I> {
-    pub index: usize,
+/// Curried arguments for the MIPS index wrapper, which gives an inner puzzle a different hash
+/// without changing its behavior.
+///
+/// The puzzle ignores the nonce and runs the inner puzzle with the solution as is. This lets the
+/// same member appear more than once in a merkle tree, or be distinguished between vaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
+pub struct IndexWrapperArgs<N, I> {
+    /// An arbitrary value that only affects the puzzle hash.
+    pub nonce: N,
+    /// The inner puzzle, which is run with the solution.
     pub inner_puzzle: I,
 }
 
-impl<I> IndexWrapperArgs<I> {
-    pub fn new(index: usize, inner_puzzle: I) -> Self {
+impl<N, I> IndexWrapperArgs<N, I> {
+    /// Creates new [`IndexWrapperArgs`] from the nonce and inner puzzle.
+    pub fn new(nonce: N, inner_puzzle: I) -> Self {
         Self {
-            index,
+            nonce,
             inner_puzzle,
         }
     }
 }
 
-impl<I> Mod for IndexWrapperArgs<I> {
+impl<N, I> Mod for IndexWrapperArgs<N, I> {
     fn mod_reveal() -> Cow<'static, [u8]> {
         Cow::Borrowed(&INDEX_WRAPPER)
     }
@@ -32,8 +40,10 @@ impl<I> Mod for IndexWrapperArgs<I> {
     }
 }
 
+/// The serialized CLVK bytecode of the MIPS index wrapper, `(a 5 7)`. See [`IndexWrapperArgs`].
 pub const INDEX_WRAPPER: [u8; 7] = hex!("ff02ff05ff0780");
 
+/// The tree hash of [`INDEX_WRAPPER`].
 pub const INDEX_WRAPPER_HASH: TreeHash = TreeHash::new(hex!(
     "847d971ef523417d555ea9854b1612837155d34d453298defcd310774305f657"
 ));

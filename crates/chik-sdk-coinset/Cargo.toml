@@ -1,12 +1,12 @@
 [package]
 name = "chik-sdk-coinset"
-version = "0.25.0"
-edition = "2021"
+version = "0.39.0"
+edition = "2024"
 license = "Apache-2.0"
-description = "Utilities for connecting to Chik full node peers via the light wallet protocol."
+description = "An HTTP client for the Chik full node RPC API, as served by coinset.org or by a full node."
 authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
-homepage = "https://github.com/Chik-Network/chik-wallet-sdk"
-repository = "https://github.com/Chik-Network/chik-wallet-sdk"
+homepage = "https://github.com/xch-dev/chik-wallet-sdk"
+repository = "https://github.com/xch-dev/chik-wallet-sdk"
 readme = { workspace = true }
 keywords = { workspace = true }
 categories = { workspace = true }
@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 native-tls = ["reqwest/native-tls"]
-rustls = ["reqwest/rustls-tls"]
+rustls = ["reqwest/rustls"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }

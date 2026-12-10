@@ -1,18 +1,30 @@
 use chik_bls::PublicKey;
 use chik_puzzles::P2_DELEGATED_CONDITIONS_HASH;
-use chik_sdk_types::puzzles::{P2DelegatedConditionsArgs, P2DelegatedConditionsSolution};
-use klvm_traits::FromKlvm;
-use klvmr::{Allocator, NodePtr};
+use chik_sdk_types::{
+    Mod,
+    puzzles::{P2DelegatedConditionsArgs, P2DelegatedConditionsSolution},
+};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
 /// The p2 delegated conditions [`Layer`] allows a certain key to spend the coin.
-/// To do so, a list of additional conditions is signed and passed in the solution.
+/// To do so, a list of conditions is passed in the solution, and their tree hash must be signed
+/// by the key with `AGG_SIG_ME`.
 /// Typically, the [`StandardLayer`](crate::StandardLayer) is used instead, since it adds more flexibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P2DelegatedConditionsLayer {
     /// The public key that has the ability to spend the coin.
     pub public_key: PublicKey,
+}
+
+impl P2DelegatedConditionsLayer {
+    /// Creates a [`P2DelegatedConditionsLayer`] for the public key.
+    pub fn new(public_key: PublicKey) -> Self {
+        Self { public_key }
+    }
 }
 
 impl Layer for P2DelegatedConditionsLayer {
@@ -39,7 +51,7 @@ impl Layer for P2DelegatedConditionsLayer {
             return Ok(None);
         }
 
-        let args = P2DelegatedConditionsArgs::from_klvm(allocator, puzzle.args)?;
+        let args = P2DelegatedConditionsArgs::from_clvk(allocator, puzzle.args)?;
 
         Ok(Some(Self {
             public_key: args.public_key,
@@ -50,8 +62,14 @@ impl Layer for P2DelegatedConditionsLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(P2DelegatedConditionsSolution::from_klvm(
+        Ok(P2DelegatedConditionsSolution::from_clvk(
             allocator, solution,
         )?)
+    }
+}
+
+impl ToTreeHash for P2DelegatedConditionsLayer {
+    fn tree_hash(&self) -> TreeHash {
+        P2DelegatedConditionsArgs::new(self.public_key).curry_tree_hash()
     }
 }

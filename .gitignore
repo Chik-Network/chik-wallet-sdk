@@ -3,3 +3,6 @@
 *.DS_Store
 cobertura.xml
 venv/
+*.costs
+*.bin
+sb.debug

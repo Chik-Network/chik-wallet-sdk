@@ -1,26 +1,38 @@
+mod bulletin;
 mod cat;
 mod clawback;
 mod clawback_v2;
+mod datastore;
 mod did;
 mod nft;
-mod streamed_cat;
+mod option;
+mod p2_conditions_or_singleton;
+mod p2_next_reward_distributor_epoch;
+mod p2_parent_coin;
+mod streamed_asset;
 
+pub use bulletin::*;
 pub use cat::*;
-use chik_bls::PublicKey;
-use chik_puzzle_types::{cat::CatArgs, standard::StandardArgs};
 pub use clawback::*;
 pub use clawback_v2::*;
+pub use datastore::*;
 pub use did::*;
 pub use nft::*;
-pub use streamed_cat::*;
+pub use option::*;
+pub use p2_conditions_or_singleton::*;
+pub use p2_next_reward_distributor_epoch::*;
+pub use p2_parent_coin::*;
+pub use streamed_asset::*;
 
 use std::sync::{Arc, Mutex};
 
 use binky::Result;
-use chik_protocol::{Bytes32, Coin};
+use chik_bls::PublicKey;
+use chik_protocol::{Bytes, Bytes32, Coin};
+use chik_puzzle_types::{Memos, cat::CatArgs, standard::StandardArgs};
 use chik_sdk_driver::{
-    Cat, CatLayer, Clawback, CurriedPuzzle, HashedPtr, Layer, RawPuzzle, SpendContext,
-    StreamingPuzzleInfo,
+    Bulletin, Cat, CatInfo, Clawback, CurriedPuzzle, Layer, OptionContract as SdkOptionContract,
+    OptionInfo, P2ParentCoin, RawPuzzle, SpendContext, SplitterLayer, StreamingPuzzleInfo,
 };
 
 use crate::{AsProgram, Program};
@@ -51,17 +63,33 @@ impl Puzzle {
         }
     }
 
-    pub fn parse_cat(&self) -> Result<Option<ParsedCat>> {
+    pub fn parse_cat_info(&self) -> Result<Option<ParsedCatInfo>> {
         let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
         let ctx = self.program.0.lock().unwrap();
 
-        let Some(cat) = CatLayer::<chik_sdk_driver::Puzzle>::parse_puzzle(&ctx, puzzle)? else {
+        let Some((info, p2_puzzle)) = CatInfo::parse(&ctx, puzzle)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedCatInfo {
+            info,
+            p2_puzzle: p2_puzzle.map(|puzzle| Self::new(&self.program.0, puzzle)),
+        }))
+    }
+
+    pub fn parse_cat(&self, coin: Coin, solution: Program) -> Result<Option<ParsedCat>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+        let ctx = self.program.0.lock().unwrap();
+
+        let Some(parsed) = Cat::parse(&ctx, coin, puzzle, solution.1)? else {
             return Ok(None);
         };
 
         Ok(Some(ParsedCat {
-            asset_id: cat.asset_id,
-            p2_puzzle: Self::new(&self.program.0, cat.inner_puzzle),
+            cat: parsed.cat,
+            p2_puzzle: Self::new(&self.program.0, parsed.p2_puzzle),
+            p2_solution: Program(self.program.0.clone(), parsed.p2_solution),
+            revoked: parsed.revoked,
         }))
     }
 
@@ -82,20 +110,36 @@ impl Puzzle {
         )?)
     }
 
-    pub fn parse_nft(&self) -> Result<Option<ParsedNft>> {
+    pub fn parse_nft_info(&self) -> Result<Option<ParsedNftInfo>> {
         let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
 
         let ctx = self.program.0.lock().unwrap();
 
-        let Some((nft_info, p2_puzzle)) =
-            chik_sdk_driver::NftInfo::<HashedPtr>::parse(&ctx, puzzle)?
+        let Some((nft_info, p2_puzzle)) = chik_sdk_driver::NftInfo::parse(&ctx, puzzle)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedNftInfo {
+            info: nft_info.as_program(&self.program.0),
+            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+        }))
+    }
+
+    pub fn parse_nft(&self, coin: Coin, solution: Program) -> Result<Option<ParsedNft>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let ctx = self.program.0.lock().unwrap();
+
+        let Some((nft_info, p2_puzzle, p2_solution)) =
+            chik_sdk_driver::Nft::parse(&ctx, coin, puzzle, solution.1)?
         else {
             return Ok(None);
         };
 
         Ok(Some(ParsedNft {
-            info: nft_info.as_program(&self.program.0),
+            nft: nft_info.as_program(&self.program.0),
             p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+            p2_solution: Program(self.program.0.clone(), p2_solution),
         }))
     }
 
@@ -108,7 +152,7 @@ impl Puzzle {
 
         let parent_puzzle = chik_sdk_driver::Puzzle::from(self.clone());
 
-        let Some(nft) = chik_sdk_driver::Nft::<HashedPtr>::parse_child(
+        let Some(nft) = chik_sdk_driver::Nft::parse_child(
             &mut ctx,
             parent_coin,
             parent_puzzle,
@@ -121,20 +165,38 @@ impl Puzzle {
         Ok(Some(nft.as_program(&self.program.0)))
     }
 
-    pub fn parse_did(&self) -> Result<Option<ParsedDid>> {
+    pub fn parse_did_info(&self) -> Result<Option<ParsedDidInfo>> {
         let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
 
         let ctx = self.program.0.lock().unwrap();
 
-        let Some((did_info, p2_puzzle)) =
-            chik_sdk_driver::DidInfo::<HashedPtr>::parse(&ctx, puzzle)?
+        let Some((did_info, p2_puzzle)) = chik_sdk_driver::DidInfo::parse(&ctx, puzzle)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedDidInfo {
+            info: did_info.as_program(&self.program.0),
+            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+        }))
+    }
+
+    pub fn parse_did(&self, coin: Coin, solution: Program) -> Result<Option<ParsedDid>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let ctx = self.program.0.lock().unwrap();
+
+        let Some((did_info, p2_spend)) =
+            chik_sdk_driver::Did::parse(&ctx, coin, puzzle, solution.1)?
         else {
             return Ok(None);
         };
 
         Ok(Some(ParsedDid {
-            info: did_info.as_program(&self.program.0),
-            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+            did: did_info.as_program(&self.program.0),
+            p2_spend: p2_spend.map(|(p2_puzzle, p2_solution)| ParsedDidSpend {
+                puzzle: Self::new(&self.program.0, p2_puzzle),
+                solution: Program(self.program.0.clone(), p2_solution),
+            }),
         }))
     }
 
@@ -148,7 +210,7 @@ impl Puzzle {
 
         let parent_puzzle = chik_sdk_driver::Puzzle::from(self.clone());
 
-        let Some(did) = chik_sdk_driver::Did::<HashedPtr>::parse_child(
+        let Some(did) = chik_sdk_driver::Did::parse_child(
             &mut ctx,
             parent_coin,
             parent_puzzle,
@@ -162,36 +224,67 @@ impl Puzzle {
         Ok(Some(did.as_program(&self.program.0)))
     }
 
+    pub fn parse_option_info(&self) -> Result<Option<ParsedOptionInfo>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let ctx = self.program.0.lock().unwrap();
+
+        let Some((info, p2_puzzle)) = OptionInfo::parse(&ctx, puzzle)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedOptionInfo {
+            info,
+            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+        }))
+    }
+
+    pub fn parse_option(&self, coin: Coin, solution: Program) -> Result<Option<ParsedOption>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let ctx = self.program.0.lock().unwrap();
+
+        let Some((option, p2_puzzle, p2_solution)) =
+            SdkOptionContract::parse(&ctx, coin, puzzle, solution.1)?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedOption {
+            option: option.into(),
+            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+            p2_solution: Program(self.program.0.clone(), p2_solution),
+        }))
+    }
+
+    pub fn parse_child_option(
+        &self,
+        parent_coin: Coin,
+        parent_solution: Program,
+    ) -> Result<Option<OptionContract>> {
+        let mut ctx = self.program.0.lock().unwrap();
+
+        let parent_puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let Some(option) = SdkOptionContract::parse_child(
+            &mut ctx,
+            parent_coin,
+            parent_puzzle,
+            parent_solution.1,
+        )?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(option.into()))
+    }
+
     pub fn parse_inner_streaming_puzzle(&self) -> Result<Option<StreamingPuzzleInfo>> {
         let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
 
         let ctx = self.program.0.lock().unwrap();
 
         Ok(chik_sdk_driver::StreamingPuzzleInfo::parse(&ctx, puzzle)?)
-    }
-
-    pub fn parse_child_streamed_cat(
-        &self,
-        parent_coin: Coin,
-        parent_solution: Program,
-    ) -> Result<StreamedCatParsingResult> {
-        let mut ctx = self.program.0.lock().unwrap();
-
-        let parent_puzzle = chik_sdk_driver::Puzzle::from(self.clone());
-
-        let (streamed_cat, clawback, last_payment_amount) =
-            chik_sdk_driver::StreamedCat::from_parent_spend(
-                &mut ctx,
-                parent_coin,
-                parent_puzzle,
-                parent_solution.1,
-            )?;
-
-        Ok(StreamedCatParsingResult {
-            streamed_cat,
-            last_spend_was_clawback: clawback,
-            last_payment_amount_if_clawback: last_payment_amount,
-        })
     }
 
     pub fn parse_child_clawbacks(&self, parent_solution: Program) -> Result<Option<Vec<Clawback>>> {
@@ -204,6 +297,57 @@ impl Puzzle {
             parent_puzzle,
             parent_solution.1,
         )?)
+    }
+
+    pub fn parse_bulletin(&self, coin: Coin, solution: Program) -> Result<Option<ParsedBulletin>> {
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let mut ctx = self.program.0.lock().unwrap();
+
+        let Some((bulletin, p2_puzzle, p2_solution)) =
+            Bulletin::parse(&mut ctx, coin, puzzle, solution.1)?
+        else {
+            return Ok(None);
+        };
+
+        Ok(Some(ParsedBulletin {
+            bulletin,
+            p2_puzzle: Self::new(&self.program.0, p2_puzzle),
+            p2_solution: Program(self.program.0.clone(), p2_solution),
+        }))
+    }
+
+    pub fn parse_splitter(&self) -> Result<Option<crate::Splitter>> {
+        let ctx = self.program.0.lock().unwrap();
+        let puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        Ok(SplitterLayer::parse_puzzle(&ctx, puzzle)?.map(crate::Splitter))
+    }
+
+    pub fn parse_child_p2_parent(
+        &self,
+        parent_coin: Coin,
+        parent_solution: Program,
+    ) -> Result<Option<P2ParentCoinChildParseResult>> {
+        let mut ctx = self.program.0.lock().unwrap();
+        let parent_puzzle = chik_sdk_driver::Puzzle::from(self.clone());
+
+        let Some((p2_parent_coin, memos)) =
+            P2ParentCoin::parse_child(&mut ctx, parent_coin, parent_puzzle, parent_solution.1)?
+        else {
+            return Ok(None);
+        };
+
+        let memos = if let Memos::Some(memos) = memos {
+            ctx.extract::<Vec<Bytes>>(memos)?
+        } else {
+            Vec::new()
+        };
+
+        Ok(Some(P2ParentCoinChildParseResult {
+            p2_parent_coin,
+            memos,
+        }))
     }
 }
 

@@ -1,13 +1,14 @@
-use chik_sdk_utils::Address;
+use anyhow::Result;
+use chik_wallet_sdk::prelude::*;
 use hex_literal::hex;
 
-fn main() -> anyhow::Result<()> {
+fn main() -> Result<()> {
     let puzzle_hash =
         hex!("aca490e9f3ebcafa3d5342d347db2703b31029511f5b40c11441af1c961f6585").into();
 
-    let address = Address::new(puzzle_hash, "xck".to_string()).encode()?;
+    let address = Address::new(puzzle_hash, "xch".to_string()).encode()?;
 
-    println!("XCK address: {address}");
+    println!("XCH address: {address}");
 
     let roundtrip = Address::decode(&address)?;
     println!(
@@ -15,7 +16,7 @@ fn main() -> anyhow::Result<()> {
         roundtrip
             == Address {
                 puzzle_hash,
-                prefix: "xck".to_string()
+                prefix: "xch".to_string()
             }
     );
 

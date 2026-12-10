@@ -1,18 +1,26 @@
 use std::borrow::Cow;
 
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{TIMELOCK, TIMELOCK_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS `timelock` restriction, which requires the conditions to contain
+/// an `ASSERT_SECONDS_RELATIVE` with exactly the given number of seconds.
+///
+/// Like the other restrictions that take a list of conditions, it can be used as a member
+/// validator in [`RestrictionsArgs`](crate::puzzles::RestrictionsArgs) or as a delegated puzzle
+/// wrapper with [`AddDelegatedPuzzleWrapper`](crate::puzzles::AddDelegatedPuzzleWrapper).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct Timelock {
+    /// The number of seconds that must have passed since the coin was created.
     pub seconds: u64,
 }
 
 impl Timelock {
+    /// Creates a new [`Timelock`] restriction for the given number of seconds.
     pub fn new(seconds: u64) -> Self {
         Self { seconds }
     }
@@ -20,24 +28,10 @@ impl Timelock {
 
 impl Mod for Timelock {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&TIMELOCK_PUZZLE)
+        Cow::Borrowed(&TIMELOCK)
     }
 
     fn mod_hash() -> TreeHash {
-        TIMELOCK_PUZZLE_HASH
+        TIMELOCK_HASH.into()
     }
 }
-
-pub const TIMELOCK_PUZZLE: [u8; 137] = hex!(
-    "
-    ff02ffff01ff02ff06ffff04ff02ffff04ff05ffff04ff0bff8080808080ffff
-    04ffff01ff50ff02ffff03ffff02ffff03ffff09ff23ff0480ffff01ff02ffff
-    03ffff09ff53ff0580ffff01ff0101ff8080ff0180ff8080ff0180ffff010bff
-    ff01ff04ff13ffff02ff06ffff04ff02ffff04ff05ffff04ff1bff8080808080
-    8080ff0180ff018080
-    "
-);
-
-pub const TIMELOCK_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "a6f96d8ecf9bd29e8c41822d231408823707b587bc0d372e5db4ac9733cbea3c"
-));

@@ -4,9 +4,9 @@ use chik_puzzle_types::{
     singleton::SingletonStruct,
 };
 use chik_puzzles::{DID_INNERPUZ_HASH, SINGLETON_LAUNCHER_HASH, SINGLETON_TOP_LAYER_V1_1_HASH};
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
@@ -27,6 +27,7 @@ pub struct DidLayer<M, I> {
 }
 
 impl<M, I> DidLayer<M, I> {
+    /// Creates a [`DidLayer`] from its curried values and inner puzzle.
     pub fn new(
         launcher_id: Bytes32,
         recovery_list_hash: Option<Bytes32>,
@@ -43,6 +44,7 @@ impl<M, I> DidLayer<M, I> {
         }
     }
 
+    /// Replaces the metadata, which can change its type.
     pub fn with_metadata<N>(self, metadata: N) -> DidLayer<N, I> {
         DidLayer {
             launcher_id: self.launcher_id,
@@ -57,7 +59,7 @@ impl<M, I> DidLayer<M, I> {
 impl<M, I> Layer for DidLayer<M, I>
 where
     I: Layer,
-    M: ToKlvm<Allocator> + FromKlvm<Allocator>,
+    M: ToClvk<Allocator> + FromClvk<Allocator>,
 {
     type Solution = DidSolution<I::Solution>;
 
@@ -70,7 +72,7 @@ where
             return Ok(None);
         }
 
-        let args = DidArgs::<NodePtr, M>::from_klvm(allocator, puzzle.args)?;
+        let args = DidArgs::<NodePtr, M>::from_clvk(allocator, puzzle.args)?;
 
         if args.singleton_struct.mod_hash != SINGLETON_TOP_LAYER_V1_1_HASH.into()
             || args.singleton_struct.launcher_puzzle_hash != SINGLETON_LAUNCHER_HASH.into()
@@ -97,7 +99,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        match DidSolution::<NodePtr>::from_klvm(allocator, solution)? {
+        match DidSolution::<NodePtr>::from_clvk(allocator, solution)? {
             DidSolution::Spend(inner_solution) => {
                 let inner_solution = I::parse_solution(allocator, inner_solution)?;
                 Ok(DidSolution::Spend(inner_solution))

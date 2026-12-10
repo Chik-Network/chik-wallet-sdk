@@ -4,12 +4,14 @@ use binky::Result;
 use chik_protocol::{Bytes32, Coin};
 use chik_puzzle_types::nft::NftMetadata;
 use chik_sdk_driver::{
-    HashedPtr, Nft as SdkNft, NftInfo as SdkNftInfo, NftMint as SdkNftMint, NftOwner, SpendContext,
+    Nft as SdkNft, NftInfo as SdkNftInfo, NftMint as SdkNftMint, SingletonInfo, SpendContext,
 };
-use klvm_utils::TreeHash;
-use klvmr::Allocator;
+use chik_sdk_types::conditions;
+use chik_sdk_types::puzzles::HandleNftMetadata;
+use clvk_utils::TreeHash;
+use clvkr::Allocator;
 
-use crate::{AsProgram, AsPtr, Program, Proof};
+use crate::{AsProgram, AsPtr, Program, Proof, TransferNft};
 
 use super::Puzzle;
 
@@ -35,7 +37,12 @@ impl Nft {
         let ctx = metadata.0.lock().unwrap();
         Ok(self
             .as_ptr(&ctx)
-            .child(p2_puzzle_hash, current_owner, metadata.as_ptr(&ctx))
+            .child(
+                p2_puzzle_hash,
+                current_owner,
+                metadata.as_ptr(&ctx),
+                self.coin.amount,
+            )
             .as_program(&metadata.0))
     }
 
@@ -43,25 +50,25 @@ impl Nft {
         let ctx = self.info.metadata.0.lock().unwrap();
         Ok(self
             .as_ptr(&ctx)
-            .child_with(info.as_ptr(&ctx))
+            .child_with(info.as_ptr(&ctx), self.coin.amount)
             .as_program(&self.info.metadata.0))
     }
 }
 
-impl AsProgram for SdkNft<HashedPtr> {
+impl AsProgram for SdkNft {
     type AsProgram = Nft;
 
-    fn as_program(&self, klvm: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
+    fn as_program(&self, clvk: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
         Nft {
             coin: self.coin,
             proof: self.proof.into(),
-            info: self.info.as_program(klvm),
+            info: self.info.as_program(clvk),
         }
     }
 }
 
 impl AsPtr for Nft {
-    type AsPtr = SdkNft<HashedPtr>;
+    type AsPtr = SdkNft;
 
     fn as_ptr(&self, allocator: &Allocator) -> Self::AsPtr {
         SdkNft::new(
@@ -95,13 +102,13 @@ impl NftInfo {
     }
 }
 
-impl AsProgram for SdkNftInfo<HashedPtr> {
+impl AsProgram for SdkNftInfo {
     type AsProgram = NftInfo;
 
-    fn as_program(&self, klvm: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
+    fn as_program(&self, clvk: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
         NftInfo {
             launcher_id: self.launcher_id,
-            metadata: self.metadata.as_program(klvm),
+            metadata: self.metadata.as_program(clvk),
             metadata_updater_puzzle_hash: self.metadata_updater_puzzle_hash,
             current_owner: self.current_owner,
             royalty_puzzle_hash: self.royalty_puzzle_hash,
@@ -112,7 +119,7 @@ impl AsProgram for SdkNftInfo<HashedPtr> {
 }
 
 impl AsPtr for NftInfo {
-    type AsPtr = SdkNftInfo<HashedPtr>;
+    type AsPtr = SdkNftInfo;
 
     fn as_ptr(&self, allocator: &Allocator) -> Self::AsPtr {
         SdkNftInfo {
@@ -128,14 +135,25 @@ impl AsPtr for NftInfo {
 }
 
 #[derive(Clone)]
-pub struct ParsedNft {
+pub struct ParsedNftInfo {
     pub info: NftInfo,
     pub p2_puzzle: Puzzle,
+}
+
+#[derive(Clone)]
+pub struct ParsedNft {
+    pub nft: Nft,
+    pub p2_puzzle: Puzzle,
+    pub p2_solution: Program,
 }
 
 pub trait NftMetadataExt {}
 
 impl NftMetadataExt for NftMetadata {}
+
+pub trait HandleNftMetadataExt {}
+
+impl HandleNftMetadataExt for HandleNftMetadata {}
 
 #[derive(Clone)]
 pub struct NftMint {
@@ -144,11 +162,11 @@ pub struct NftMint {
     pub p2_puzzle_hash: Bytes32,
     pub royalty_puzzle_hash: Bytes32,
     pub royalty_basis_points: u16,
-    pub owner: Option<NftOwner>,
+    pub transfer_condition: Option<TransferNft>,
 }
 
 impl AsPtr for NftMint {
-    type AsPtr = SdkNftMint<HashedPtr>;
+    type AsPtr = SdkNftMint;
 
     fn as_ptr(&self, allocator: &Allocator) -> Self::AsPtr {
         SdkNftMint {
@@ -157,14 +175,16 @@ impl AsPtr for NftMint {
             p2_puzzle_hash: self.p2_puzzle_hash,
             royalty_puzzle_hash: self.royalty_puzzle_hash,
             royalty_basis_points: self.royalty_basis_points,
-            owner: self.owner,
+            transfer_condition: self.transfer_condition.as_ref().map(|cond| {
+                conditions::TransferNft::new(
+                    cond.launcher_id,
+                    cond.trade_prices.clone(),
+                    cond.singleton_inner_puzzle_hash,
+                )
+            }),
         }
     }
 }
-
-pub trait NftOwnerExt {}
-
-impl NftOwnerExt for NftOwner {}
 
 #[derive(Clone)]
 pub struct MintedNfts {

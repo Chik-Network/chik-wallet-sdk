@@ -2,19 +2,30 @@ use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
 use chik_puzzle_types::singleton::SingletonStruct;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{SINGLETON_MEMBER, SINGLETON_MEMBER_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS singleton member puzzle, which lets a singleton approve a
+/// delegated puzzle hash.
+///
+/// It outputs a `RECEIVE_MESSAGE` condition with mode `0b010_111` (the sender is identified by its
+/// puzzle hash and the receiver by its coin id) whose message is the delegated puzzle hash, sent by
+/// the singleton's full puzzle hash. So the singleton must send that message in the same block.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct SingletonMember {
+    /// The singleton struct of the singleton, which contains its launcher id.
     pub singleton_struct: SingletonStruct,
 }
 
 impl SingletonMember {
+    /// Creates a new [`SingletonMember`] for the singleton with the given launcher id.
     pub fn new(launcher_id: Bytes32) -> Self {
         Self {
             singleton_struct: SingletonStruct::new(launcher_id),
@@ -28,18 +39,22 @@ impl Mod for SingletonMember {
     }
 
     fn mod_hash() -> TreeHash {
-        SINGLETON_MEMBER_HASH
+        SINGLETON_MEMBER_HASH.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+/// The member solution for [`SingletonMember`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct SingletonMemberSolution {
+    /// The current inner puzzle hash of the singleton, used to compute its full puzzle hash.
     pub singleton_inner_puzzle_hash: Bytes32,
+    /// The amount of the singleton. The puzzle doesn't use it.
     pub singleton_amount: u64,
 }
 
 impl SingletonMemberSolution {
+    /// Creates a new [`SingletonMemberSolution`] from the singleton's inner puzzle hash and amount.
     pub fn new(singleton_inner_puzzle_hash: Bytes32, singleton_amount: u64) -> Self {
         Self {
             singleton_inner_puzzle_hash,
@@ -47,24 +62,3 @@ impl SingletonMemberSolution {
         }
     }
 }
-
-pub const SINGLETON_MEMBER: [u8; 361] = hex!(
-    "
-    ff02ffff01ff04ffff04ff12ffff04ffff0117ffff04ff0bffff04ffff02ff2e
-    ffff04ff02ffff04ff09ffff04ff17ffff04ffff02ff3effff04ff02ffff04ff
-    05ff80808080ff808080808080ff8080808080ff8080ffff04ffff01ffffff02
-    04ff0101ffff4302ffff02ffff03ff05ffff01ff02ff16ffff04ff02ffff04ff
-    0dffff04ffff0bff1affff0bff14ff1880ffff0bff1affff0bff1affff0bff14
-    ff1c80ff0980ffff0bff1aff0bffff0bff14ff8080808080ff8080808080ffff
-    010b80ff0180ffff0bff1affff0bff14ff1080ffff0bff1affff0bff1affff0b
-    ff14ff1c80ff0580ffff0bff1affff02ff16ffff04ff02ffff04ff07ffff04ff
-    ff0bff14ff1480ff8080808080ffff0bff14ff8080808080ff02ffff03ffff07
-    ff0580ffff01ff0bffff0102ffff02ff3effff04ff02ffff04ff09ff80808080
-    ffff02ff3effff04ff02ffff04ff0dff8080808080ffff01ff0bffff0101ff05
-    8080ff0180ff018080
-    "
-);
-
-pub const SINGLETON_MEMBER_HASH: TreeHash = TreeHash::new(hex!(
-    "6f1cebc5a6d3661ad87d3558146259ca580729b244b7662757f8d1c34a6a9ad9"
-));

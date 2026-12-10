@@ -2,9 +2,9 @@ use std::sync::{Arc, Mutex};
 
 use binky::Result;
 use chik_protocol::{Bytes32, Coin};
-use chik_sdk_driver::{Did as SdkDid, DidInfo as SdkDidInfo, HashedPtr, SpendContext};
-use klvm_utils::TreeHash;
-use klvmr::Allocator;
+use chik_sdk_driver::{Did as SdkDid, DidInfo as SdkDidInfo, SingletonInfo, SpendContext};
+use clvk_utils::TreeHash;
+use clvkr::Allocator;
 
 use crate::{AsProgram, AsPtr, Program, Proof};
 
@@ -27,7 +27,7 @@ impl Did {
         let ctx = metadata.0.lock().unwrap();
         Ok(self
             .as_ptr(&ctx)
-            .child(p2_puzzle_hash, metadata.as_ptr(&ctx))
+            .child(p2_puzzle_hash, metadata.as_ptr(&ctx), self.coin.amount)
             .as_program(&metadata.0))
     }
 
@@ -35,25 +35,25 @@ impl Did {
         let ctx = self.info.metadata.0.lock().unwrap();
         Ok(self
             .as_ptr(&ctx)
-            .child_with(info.as_ptr(&ctx))
+            .child_with(info.as_ptr(&ctx), self.coin.amount)
             .as_program(&self.info.metadata.0))
     }
 }
 
-impl AsProgram for SdkDid<HashedPtr> {
+impl AsProgram for SdkDid {
     type AsProgram = Did;
 
-    fn as_program(&self, klvm: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
+    fn as_program(&self, clvk: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
         Did {
             coin: self.coin,
             proof: self.proof.into(),
-            info: self.info.as_program(klvm),
+            info: self.info.as_program(clvk),
         }
     }
 }
 
 impl AsPtr for Did {
-    type AsPtr = SdkDid<HashedPtr>;
+    type AsPtr = SdkDid;
 
     fn as_ptr(&self, allocator: &Allocator) -> Self::AsPtr {
         SdkDid::new(
@@ -85,22 +85,22 @@ impl DidInfo {
     }
 }
 
-impl AsProgram for SdkDidInfo<HashedPtr> {
+impl AsProgram for SdkDidInfo {
     type AsProgram = DidInfo;
 
-    fn as_program(&self, klvm: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
+    fn as_program(&self, clvk: &Arc<Mutex<SpendContext>>) -> Self::AsProgram {
         DidInfo {
             launcher_id: self.launcher_id,
             recovery_list_hash: self.recovery_list_hash,
             num_verifications_required: self.num_verifications_required,
-            metadata: self.metadata.as_program(klvm),
+            metadata: self.metadata.as_program(clvk),
             p2_puzzle_hash: self.p2_puzzle_hash,
         }
     }
 }
 
 impl AsPtr for DidInfo {
-    type AsPtr = SdkDidInfo<HashedPtr>;
+    type AsPtr = SdkDidInfo;
 
     fn as_ptr(&self, allocator: &Allocator) -> Self::AsPtr {
         SdkDidInfo::new(
@@ -114,9 +114,21 @@ impl AsPtr for DidInfo {
 }
 
 #[derive(Clone)]
-pub struct ParsedDid {
+pub struct ParsedDidInfo {
     pub info: DidInfo,
     pub p2_puzzle: Puzzle,
+}
+
+#[derive(Clone)]
+pub struct ParsedDid {
+    pub did: Did,
+    pub p2_spend: Option<ParsedDidSpend>,
+}
+
+#[derive(Clone)]
+pub struct ParsedDidSpend {
+    pub puzzle: Puzzle,
+    pub solution: Program,
 }
 
 #[derive(Clone)]

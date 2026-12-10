@@ -2,33 +2,42 @@ use crate::{
     DelegationLayer, DriverError, Layer, NftStateLayer, OracleLayer, SingletonLayer, SpendContext,
 };
 use chik_protocol::{Bytes, Bytes32};
-use chik_puzzle_types::nft::NftStateLayerArgs;
+use chik_puzzle_types::{nft::NftStateLayerArgs, singleton::SingletonArgs};
+use chik_puzzles::NFT_STATE_LAYER_HASH;
 use chik_sdk_types::{
+    MerkleTree, Mod,
     puzzles::{
-        DelegationLayerArgs, WriterLayerArgs, DELEGATION_LAYER_PUZZLE_HASH,
-        DL_METADATA_UPDATER_PUZZLE_HASH,
+        DELEGATION_LAYER_PUZZLE_HASH, DL_METADATA_UPDATER_PUZZLE_HASH, DelegationLayerArgs,
+        WriterLayerArgs,
     },
-    MerkleTree,
 };
-use klvm_traits::{FromKlvm, FromKlvmError, KlvmDecoder, KlvmEncoder, Raw, ToKlvm, ToKlvmError};
-use klvm_utils::{CurriedProgram, ToTreeHash, TreeHash};
-use klvmr::Allocator;
+use clvk_traits::{ClvkDecoder, ClvkEncoder, FromClvk, FromClvkError, Raw, ToClvk, ToClvkError};
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
+use clvkr::Allocator;
 use num_bigint::BigInt;
 
-pub type StandardDataStoreLayers<M = DataStoreMetadata, I = DelegationLayer> =
+/// The layers of a datastore puzzle: an [`NftStateLayer`] (with metadata `M` and the `DataLayer`
+/// metadata updater) wrapped in a [`SingletonLayer`], around the inner layer `I`. The inner layer is
+/// either a [`DelegationLayer`] or the owner's puzzle.
+pub type StandardDatastoreLayers<M = DatastoreMetadata, I = DelegationLayer> =
     SingletonLayer<NftStateLayer<M, I>>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
+/// The type byte that precedes each [`DelegatedPuzzle`] in a datastore's memos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
 #[repr(u8)]
-#[klvm(atom)]
+#[clvk(atom)]
 pub enum HintType {
     // 0 skipped to prevent confusion with () which is also none (end of list)
+    /// A [`DelegatedPuzzle::Admin`].
     AdminPuzzle = 1,
+    /// A [`DelegatedPuzzle::Writer`].
     WriterPuzzle = 2,
+    /// A [`DelegatedPuzzle::Oracle`].
     OraclePuzzle = 3,
 }
 
 impl HintType {
+    /// Converts a type byte into a [`HintType`], or returns [`None`] if it's not recognized.
     pub fn from_value(value: u8) -> Option<Self> {
         match value {
             1 => Some(Self::AdminPuzzle),
@@ -39,14 +48,24 @@ impl HintType {
     }
 }
 
+/// A puzzle that the owner of a datastore authorizes to spend it, through the [`DelegationLayer`].
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum DelegatedPuzzle {
-    Admin(TreeHash),      // puzzle hash
-    Writer(TreeHash),     // inner puzzle hash
-    Oracle(Bytes32, u64), // oracle fee puzzle hash, fee amount
+    /// An admin puzzle with the given puzzle hash, which can update the metadata and the list of
+    /// delegated puzzles, but can't change the owner.
+    Admin(TreeHash),
+    /// A writer, whose inner puzzle hash is wrapped in the [`WriterLayer`](crate::WriterLayer).
+    /// It can update the metadata, but can't change the delegated puzzles.
+    Writer(TreeHash),
+    /// An oracle, which lets anyone spend the datastore by paying the fee (the second value) to
+    /// the puzzle hash (the first value). See [`OracleLayer`].
+    Oracle(Bytes32, u64),
 }
 
 impl DelegatedPuzzle {
+    /// Parses a [`DelegatedPuzzle`] from the front of the memos, removing the memos it uses.
+    ///
+    /// The memos are a [`HintType`] byte, the puzzle hash, and for oracles, the fee.
     pub fn from_memos(remaining_memos: &mut Vec<Bytes>) -> Result<Self, DriverError> {
         if remaining_memos.len() < 2 {
             return Err(DriverError::MissingMemo);
@@ -76,9 +95,14 @@ impl DelegatedPuzzle {
                 }
 
                 // puzzle hash bech32m_decode(oracle_address), not puzzle hash of the whole oracle puzze!
-                let oracle_fee: u64 = BigInt::from_signed_bytes_be(&remaining_memos.remove(0))
-                    .to_u64_digits()
-                    .1[0];
+                let fee_memo = remaining_memos.remove(0);
+                let oracle_fee: u64 = if fee_memo.is_empty() {
+                    0
+                } else {
+                    BigInt::from_signed_bytes_be(&fee_memo)
+                        .try_into()
+                        .map_err(|_| DriverError::InvalidMemo)?
+                };
 
                 Ok(DelegatedPuzzle::Oracle(puzzle_hash.into(), oracle_fee))
             }
@@ -87,12 +111,15 @@ impl DelegatedPuzzle {
     }
 }
 
+/// Datastore metadata that contains a merkle root hash of the data.
 pub trait MetadataWithRootHash {
+    /// Returns the root hash of the data.
     fn root_hash(&self) -> Bytes32;
+    /// Creates metadata with only a root hash, which is used for datastores launched with the old memo format.
     fn root_hash_only(root_hash: Bytes32) -> Self;
 }
 
-impl MetadataWithRootHash for DataStoreMetadata {
+impl MetadataWithRootHash for DatastoreMetadata {
     fn root_hash(&self) -> Bytes32 {
         self.root_hash
     }
@@ -103,28 +130,40 @@ impl MetadataWithRootHash for DataStoreMetadata {
             label: None,
             description: None,
             bytes: None,
+            size_proof: None,
         }
     }
 }
 
+/// The standard metadata of a datastore.
+///
+/// It's encoded as `(root_hash . ((key . value)...))`, with the optional values stored under the
+/// keys `"l"`, `"d"`, `"b"`, and `"sp"`. Unknown keys are ignored when parsing.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DataStoreMetadata {
+pub struct DatastoreMetadata {
+    /// The merkle root hash of the data in the store.
     pub root_hash: Bytes32,
+    /// A short label for the store.
     pub label: Option<String>,
+    /// A description of the store.
     pub description: Option<String>,
+    /// The size of the data, in bytes.
     pub bytes: Option<u64>,
+    /// A proof of the size of the data.
+    pub size_proof: Option<String>,
 }
 
-impl<N, D: KlvmDecoder<Node = N>> FromKlvm<D> for DataStoreMetadata {
-    fn from_klvm(decoder: &D, node: N) -> Result<Self, FromKlvmError> {
-        let (root_hash, items) = <(Bytes32, Vec<(String, Raw<N>)>)>::from_klvm(decoder, node)?;
+impl<N, D: ClvkDecoder<Node = N>> FromClvk<D> for DatastoreMetadata {
+    fn from_clvk(decoder: &D, node: N) -> Result<Self, FromClvkError> {
+        let (root_hash, items) = <(Bytes32, Vec<(String, Raw<N>)>)>::from_clvk(decoder, node)?;
         let mut metadata = Self::root_hash_only(root_hash);
 
         for (key, Raw(ptr)) in items {
             match key.as_str() {
-                "l" => metadata.label = Some(String::from_klvm(decoder, ptr)?),
-                "d" => metadata.description = Some(String::from_klvm(decoder, ptr)?),
-                "b" => metadata.bytes = Some(u64::from_klvm(decoder, ptr)?),
+                "l" => metadata.label = Some(String::from_clvk(decoder, ptr)?),
+                "d" => metadata.description = Some(String::from_clvk(decoder, ptr)?),
+                "b" => metadata.bytes = Some(u64::from_clvk(decoder, ptr)?),
+                "sp" => metadata.size_proof = Some(String::from_clvk(decoder, ptr)?),
                 _ => (),
             }
         }
@@ -133,36 +172,47 @@ impl<N, D: KlvmDecoder<Node = N>> FromKlvm<D> for DataStoreMetadata {
     }
 }
 
-impl<N, E: KlvmEncoder<Node = N>> ToKlvm<E> for DataStoreMetadata {
-    fn to_klvm(&self, encoder: &mut E) -> Result<N, ToKlvmError> {
+impl<N, E: ClvkEncoder<Node = N>> ToClvk<E> for DatastoreMetadata {
+    fn to_clvk(&self, encoder: &mut E) -> Result<N, ToClvkError> {
         let mut items: Vec<(&str, Raw<N>)> = Vec::new();
 
         if let Some(label) = &self.label {
-            items.push(("l", Raw(label.to_klvm(encoder)?)));
+            items.push(("l", Raw(label.to_clvk(encoder)?)));
         }
 
         if let Some(description) = &self.description {
-            items.push(("d", Raw(description.to_klvm(encoder)?)));
+            items.push(("d", Raw(description.to_clvk(encoder)?)));
         }
 
         if let Some(bytes) = self.bytes {
-            items.push(("b", Raw(bytes.to_klvm(encoder)?)));
+            items.push(("b", Raw(bytes.to_clvk(encoder)?)));
         }
 
-        (self.root_hash, items).to_klvm(encoder)
+        if let Some(size_proof) = &self.size_proof {
+            items.push(("sp", Raw(size_proof.to_clvk(encoder)?)));
+        }
+
+        (self.root_hash, items).to_clvk(encoder)
     }
 }
 
+/// Information needed to construct the outer puzzle of a [`Datastore`](crate::Datastore).
 #[must_use]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataStoreInfo<M = DataStoreMetadata> {
+pub struct DatastoreInfo<M = DatastoreMetadata> {
+    /// The coin id of the launcher coin that created this datastore's singleton.
     pub launcher_id: Bytes32,
+    /// The metadata stored in the [`NftStateLayer`].
     pub metadata: M,
+    /// The puzzle hash of the owner, who has full control over the datastore.
     pub owner_puzzle_hash: Bytes32,
+    /// The puzzles that the owner has delegated access to. If this is empty, there is no
+    /// [`DelegationLayer`] and the owner's puzzle is the inner puzzle of the state layer.
     pub delegated_puzzles: Vec<DelegatedPuzzle>,
 }
 
-impl<M> DataStoreInfo<M> {
+impl<M> DatastoreInfo<M> {
+    /// Creates a new [`DatastoreInfo`] from its fields.
     pub fn new(
         launcher_id: Bytes32,
         metadata: M,
@@ -177,8 +227,11 @@ impl<M> DataStoreInfo<M> {
         }
     }
 
+    /// Creates a [`DatastoreInfo`] from parsed layers that include a [`DelegationLayer`].
+    ///
+    /// The delegated puzzles aren't in the puzzle (only their merkle root is), so they must be provided.
     pub fn from_layers_with_delegation_layer(
-        layers: StandardDataStoreLayers<M, DelegationLayer>,
+        layers: StandardDatastoreLayers<M, DelegationLayer>,
         delegated_puzzles: Vec<DelegatedPuzzle>,
     ) -> Self {
         Self {
@@ -189,7 +242,9 @@ impl<M> DataStoreInfo<M> {
         }
     }
 
-    pub fn from_layers_without_delegation_layer<I>(layers: StandardDataStoreLayers<M, I>) -> Self
+    /// Creates a [`DatastoreInfo`] from parsed layers without a [`DelegationLayer`], where the
+    /// innermost puzzle is the owner's puzzle.
+    pub fn from_layers_without_delegation_layer<I>(layers: StandardDatastoreLayers<M, I>) -> Self
     where
         I: ToTreeHash,
     {
@@ -201,10 +256,11 @@ impl<M> DataStoreInfo<M> {
         }
     }
 
+    /// Constructs the [`StandardDatastoreLayers`] with a [`DelegationLayer`] for the delegated puzzles.
     pub fn into_layers_with_delegation_layer(
         self,
         ctx: &mut SpendContext,
-    ) -> Result<StandardDataStoreLayers<M, DelegationLayer>, DriverError> {
+    ) -> Result<StandardDatastoreLayers<M, DelegationLayer>, DriverError> {
         Ok(SingletonLayer::new(
             self.launcher_id,
             NftStateLayer::new(
@@ -219,11 +275,13 @@ impl<M> DataStoreInfo<M> {
         ))
     }
 
+    /// Constructs the [`StandardDatastoreLayers`] with the given innermost layer, which is
+    /// typically the owner's puzzle.
     #[must_use]
     pub fn into_layers_without_delegation_layer<I>(
         self,
         innermost_layer: I,
-    ) -> StandardDataStoreLayers<M, I> {
+    ) -> StandardDatastoreLayers<M, I> {
         SingletonLayer::new(
             self.launcher_id,
             NftStateLayer::new(
@@ -234,36 +292,77 @@ impl<M> DataStoreInfo<M> {
         )
     }
 
+    /// Calculates the inner puzzle hash of the singleton, which is the hash of the [`NftStateLayer`].
     pub fn inner_puzzle_hash(&self, ctx: &mut SpendContext) -> Result<TreeHash, DriverError>
     where
-        M: ToKlvm<Allocator>,
+        M: ToClvk<Allocator>,
     {
         let metadata_ptr = ctx.alloc(&self.metadata)?;
+        let metadata_hash = ctx.tree_hash(metadata_ptr);
+        let delegation_layer_puzzle_hash = self.delegation_layer_puzzle_hash(ctx)?;
 
+        Ok(NftStateLayerArgs {
+            mod_hash: NFT_STATE_LAYER_HASH.into(),
+            metadata: metadata_hash,
+            metadata_updater_puzzle_hash: DL_METADATA_UPDATER_PUZZLE_HASH.into(),
+            inner_puzzle: delegation_layer_puzzle_hash,
+        }
+        .curry_tree_hash())
+    }
+
+    /// Calculates the full puzzle hash of the singleton.
+    pub fn puzzle_hash(&self, ctx: &mut SpendContext) -> Result<TreeHash, DriverError>
+    where
+        M: ToClvk<Allocator>,
+    {
+        Ok(SingletonArgs::curry_tree_hash(
+            self.launcher_id,
+            self.inner_puzzle_hash(ctx)?,
+        ))
+    }
+
+    /// Checks whether this info produces the given full puzzle hash.
+    /// This is used to verify information that is parsed from untrusted hints.
+    pub(crate) fn matches_puzzle_hash(&self, puzzle_hash: Bytes32) -> Result<bool, DriverError>
+    where
+        M: ToClvk<Allocator>,
+    {
+        let mut ctx = SpendContext::new();
+        Ok(self.puzzle_hash(&mut ctx)? == puzzle_hash.into())
+    }
+
+    /// Calculates the hash of the inner puzzle of the [`NftStateLayer`].
+    ///
+    /// This is the hash of the [`DelegationLayer`] if there are delegated puzzles, or the owner
+    /// puzzle hash otherwise.
+    pub fn delegation_layer_puzzle_hash(
+        &self,
+        ctx: &mut SpendContext,
+    ) -> Result<TreeHash, DriverError>
+    where
+        M: ToClvk<Allocator>,
+    {
         if !self.delegated_puzzles.is_empty() {
-            return Ok(NftStateLayerArgs::curry_tree_hash(
-                ctx.tree_hash(metadata_ptr),
-                CurriedProgram {
-                    program: DELEGATION_LAYER_PUZZLE_HASH,
-                    args: DelegationLayerArgs {
-                        mod_hash: DELEGATION_LAYER_PUZZLE_HASH.into(),
-                        launcher_id: self.launcher_id,
-                        owner_puzzle_hash: self.owner_puzzle_hash,
-                        merkle_root: get_merkle_tree(ctx, self.delegated_puzzles.clone())?.root(),
-                    },
-                }
-                .tree_hash(),
-            ));
+            return Ok(CurriedProgram {
+                program: DELEGATION_LAYER_PUZZLE_HASH,
+                args: DelegationLayerArgs {
+                    mod_hash: DELEGATION_LAYER_PUZZLE_HASH.into(),
+                    launcher_id: self.launcher_id,
+                    owner_puzzle_hash: self.owner_puzzle_hash,
+                    merkle_root: get_merkle_tree(ctx, self.delegated_puzzles.clone())?.root(),
+                },
+            }
+            .tree_hash());
         }
 
-        let inner_ph_hash: TreeHash = self.owner_puzzle_hash.into();
-        Ok(NftStateLayerArgs::curry_tree_hash(
-            ctx.tree_hash(metadata_ptr),
-            inner_ph_hash,
-        ))
+        Ok(self.owner_puzzle_hash.into())
     }
 }
 
+/// Builds the [`MerkleTree`] of the full puzzle hashes of the delegated puzzles, which is
+/// curried into the [`DelegationLayer`].
+///
+/// Returns [`DriverError::OddOracleFee`] if an oracle has an odd fee.
 pub fn get_merkle_tree(
     ctx: &mut SpendContext,
     delegated_puzzles: Vec<DelegatedPuzzle>,
@@ -289,4 +388,28 @@ pub fn get_merkle_tree(
     }
 
     Ok(MerkleTree::new(&leaves))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_oracle_delegated_puzzle_from_memos_zero_fee() -> Result<(), DriverError> {
+        let oracle_puzzle_hash = Bytes32::default();
+        let mut memos = vec![
+            Bytes::new([HintType::OraclePuzzle as u8].into()),
+            oracle_puzzle_hash.into(),
+            Bytes::new(vec![]),
+        ];
+
+        let delegated_puzzle = DelegatedPuzzle::from_memos(&mut memos)?;
+        assert_eq!(
+            delegated_puzzle,
+            DelegatedPuzzle::Oracle(oracle_puzzle_hash, 0)
+        );
+        assert!(memos.is_empty());
+
+        Ok(())
+    }
 }

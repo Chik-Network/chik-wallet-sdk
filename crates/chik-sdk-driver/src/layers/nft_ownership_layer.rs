@@ -1,9 +1,9 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::nft::{NftOwnershipLayerArgs, NftOwnershipLayerSolution};
 use chik_puzzles::NFT_OWNERSHIP_LAYER_HASH;
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
@@ -21,6 +21,7 @@ pub struct NftOwnershipLayer<T, I> {
 }
 
 impl<T, I> NftOwnershipLayer<T, I> {
+    /// Creates an [`NftOwnershipLayer`] from its owner, transfer layer, and inner puzzle.
     pub fn new(current_owner: Option<Bytes32>, transfer_layer: T, inner_puzzle: I) -> Self {
         Self {
             current_owner,
@@ -46,7 +47,7 @@ where
             return Ok(None);
         }
 
-        let args = NftOwnershipLayerArgs::<NodePtr, NodePtr>::from_klvm(allocator, puzzle.args)?;
+        let args = NftOwnershipLayerArgs::<NodePtr, NodePtr>::from_clvk(allocator, puzzle.args)?;
 
         if args.mod_hash != NFT_OWNERSHIP_LAYER_HASH.into() {
             return Err(DriverError::InvalidModHash);
@@ -75,7 +76,7 @@ where
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        let solution = NftOwnershipLayerSolution::<NodePtr>::from_klvm(allocator, solution)?;
+        let solution = NftOwnershipLayerSolution::<NodePtr>::from_clvk(allocator, solution)?;
         Ok(NftOwnershipLayerSolution {
             inner_solution: I::parse_solution(allocator, solution.inner_solution)?,
         })

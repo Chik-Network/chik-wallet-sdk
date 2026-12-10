@@ -6,47 +6,74 @@ use chik_consensus::opcodes::{
     CREATE_COIN_ANNOUNCEMENT, CREATE_PUZZLE_ANNOUNCEMENT, RECEIVE_MESSAGE, SEND_MESSAGE,
 };
 use chik_protocol::{Bytes, Bytes32};
-use chik_sdk_driver::{self as sdk, member_puzzle_hash, InnerPuzzleSpend, MofN, SpendContext};
+use chik_puzzles::PREVENT_MULTIPLE_CREATE_COINS_HASH;
+use chik_sdk_driver::{self as sdk, InnerPuzzleSpend, MofN, SpendContext, mips_puzzle_hash};
 use chik_sdk_types::{
-    puzzles::{
-        BlsMember, FixedPuzzleMember, Force1of2RestrictedVariable,
-        Force1of2RestrictedVariableSolution, K1Member, K1MemberPuzzleAssert,
-        K1MemberPuzzleAssertSolution, K1MemberSolution, PasskeyMember, PasskeyMemberPuzzleAssert,
-        PasskeyMemberPuzzleAssertSolution, PasskeyMemberSolution, PreventConditionOpcode,
-        PreventMultipleCreateCoinsMod, R1Member, R1MemberPuzzleAssert,
-        R1MemberPuzzleAssertSolution, R1MemberSolution, SingletonMember, SingletonMemberSolution,
-        Timelock, PREVENT_MULTIPLE_CREATE_COINS_PUZZLE_HASH,
-    },
     Mod,
+    puzzles::{
+        BlsMember, BlsMemberPuzzleAssert, Eip712Member, Eip712MemberSolution,
+        FORCE_SINGLETON_RECREATION_HASH, FixedPuzzleMember, Force1of2RestrictedVariable,
+        Force1of2RestrictedVariableSolution, ForceSingletonRecreationMod, K1Member,
+        K1MemberPuzzleAssert, K1MemberPuzzleAssertSolution, K1MemberSolution, PasskeyMember,
+        PasskeyMemberPuzzleAssert, PasskeyMemberPuzzleAssertSolution, PasskeyMemberSolution,
+        PreventConditionOpcode, PreventMultipleCreateCoinsMod, R1Member, R1MemberPuzzleAssert,
+        R1MemberPuzzleAssertSolution, R1MemberSolution, SingletonMember, SingletonMemberSolution,
+        SingletonMemberWithMode, SingletonMemberWithModeSolution, Timelock,
+        eip712_prefix_and_domain_separator, eip712_type_hash,
+    },
 };
-use klvm_utils::TreeHash;
-use klvmr::NodePtr;
+use clvk_utils::TreeHash;
+use clvkr::NodePtr;
 
 use crate::{K1PublicKey, K1Signature, Program, R1PublicKey, R1Signature, Spend};
 
-use super::{convert_restrictions, MemberConfig, Vault};
+use super::{MemberConfig, Vault, VaultDryRun, convert_restrictions};
 
 #[derive(Clone)]
 pub struct MipsSpend {
-    pub(crate) klvm: Arc<Mutex<SpendContext>>,
+    pub(crate) clvk: Arc<Mutex<SpendContext>>,
     pub(crate) spend: Arc<Mutex<sdk::MipsSpend>>,
     pub(crate) coin: chik_protocol::Coin,
 }
 
 impl MipsSpend {
     pub fn spend(&self, custody_hash: TreeHash) -> Result<Spend> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let spend = self.spend.lock().unwrap().spend(&mut ctx, custody_hash)?;
 
         Ok(Spend {
-            puzzle: Program(self.klvm.clone(), spend.puzzle),
-            solution: Program(self.klvm.clone(), spend.solution),
+            puzzle: Program(self.clvk.clone(), spend.puzzle),
+            solution: Program(self.clvk.clone(), spend.solution),
+        })
+    }
+
+    pub fn dry_run(&self, vault: Vault) -> Result<VaultDryRun> {
+        self.dry_run_with_controllers(vault, Vec::new())
+    }
+
+    pub fn dry_run_with_controllers(
+        &self,
+        vault: Vault,
+        controllers: Vec<VaultDryRun>,
+    ) -> Result<VaultDryRun> {
+        let mut ctx = self.clvk.lock().unwrap();
+        let vault = sdk::Vault::from(vault);
+        let mips_spend = self.spend.lock().unwrap();
+        let controllers: Vec<sdk::VaultDryRun> = controllers
+            .into_iter()
+            .map(|controller| controller.dry_run)
+            .collect();
+        let dry_run =
+            sdk::VaultDryRun::with_controllers(&mut ctx, &vault, &mips_spend, &controllers)?;
+        Ok(VaultDryRun {
+            clvk: self.clvk.clone(),
+            dry_run,
         })
     }
 
     pub fn spend_vault(&self, vault: Vault) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
         let vault = sdk::Vault::from(vault);
         let mips_spend = self.spend.lock().unwrap();
         vault.spend(&mut ctx, &mips_spend)?;
@@ -58,7 +85,7 @@ impl MipsSpend {
 
         let member = MofN::new(required as usize, items.clone());
 
-        let member_hash = member_puzzle_hash(
+        let member_hash = mips_puzzle_hash(
             config.nonce.try_into().unwrap(),
             restrictions.clone(),
             member.inner_puzzle_hash(),
@@ -85,7 +112,7 @@ impl MipsSpend {
         signature: K1Signature,
         fast_forward: bool,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
@@ -101,7 +128,7 @@ impl MipsSpend {
         };
 
         let member_hash =
-            member_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
+            mips_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
 
         let member_solution = if fast_forward {
             ctx.alloc(&K1MemberPuzzleAssertSolution::new(
@@ -124,6 +151,51 @@ impl MipsSpend {
         Ok(())
     }
 
+    pub fn eip712_member(
+        &self,
+        config: MemberConfig,
+        genesis_challenge: Bytes32,
+        public_key: K1PublicKey,
+        signed_hash: Bytes32,
+        signature: K1Signature,
+    ) -> Result<()> {
+        let mut ctx = self.clvk.lock().unwrap();
+
+        let nonce = config.nonce.try_into().unwrap();
+        let restrictions = convert_restrictions(config.restrictions);
+
+        let member = Eip712Member::new(
+            eip712_prefix_and_domain_separator(genesis_challenge),
+            eip712_type_hash(),
+            public_key.0,
+        );
+
+        let member_hash = mips_puzzle_hash(
+            nonce,
+            restrictions.clone(),
+            member.curry_tree_hash(),
+            config.top_level,
+        );
+
+        let member_puzzle = ctx.curry(member)?;
+        let member_solution = ctx.alloc(&Eip712MemberSolution::new(
+            self.coin.coin_id(),
+            signed_hash,
+            signature.0,
+        ))?;
+
+        self.spend.lock().unwrap().members.insert(
+            member_hash,
+            InnerPuzzleSpend::new(
+                nonce,
+                restrictions,
+                sdk::Spend::new(member_puzzle, member_solution),
+            ),
+        );
+
+        Ok(())
+    }
+
     pub fn r1_member(
         &self,
         config: MemberConfig,
@@ -131,7 +203,7 @@ impl MipsSpend {
         signature: R1Signature,
         fast_forward: bool,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
@@ -147,7 +219,7 @@ impl MipsSpend {
         };
 
         let member_hash =
-            member_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
+            mips_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
 
         let member_solution = if fast_forward {
             ctx.alloc(&R1MemberPuzzleAssertSolution::new(
@@ -170,18 +242,30 @@ impl MipsSpend {
         Ok(())
     }
 
-    pub fn bls_member(&self, config: MemberConfig, public_key: PublicKey) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+    pub fn bls_member(
+        &self,
+        config: MemberConfig,
+        public_key: PublicKey,
+        fast_forward: bool,
+    ) -> Result<()> {
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
 
-        let member = BlsMember::new(public_key);
-        let member_hash = member.curry_tree_hash();
-        let member_hash =
-            member_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
+        let (member_hash, member_puzzle) = if fast_forward {
+            let member = BlsMemberPuzzleAssert::new(public_key);
+            let tree_hash = member.curry_tree_hash();
+            (tree_hash, ctx.curry(member)?)
+        } else {
+            let member = BlsMember::new(public_key);
+            let tree_hash = member.curry_tree_hash();
+            (tree_hash, ctx.curry(member)?)
+        };
 
-        let member_puzzle = ctx.curry(member)?;
+        let member_hash =
+            mips_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
+
         let member_solution = ctx.alloc(&NodePtr::NIL)?;
 
         self.spend.lock().unwrap().members.insert(
@@ -207,7 +291,7 @@ impl MipsSpend {
         challenge_index: u32,
         fast_forward: bool,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
@@ -223,7 +307,7 @@ impl MipsSpend {
         };
 
         let member_hash =
-            member_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
+            mips_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
 
         let member_solution = if fast_forward {
             ctx.alloc(&PasskeyMemberPuzzleAssertSolution {
@@ -259,29 +343,40 @@ impl MipsSpend {
         &self,
         config: MemberConfig,
         launcher_id: Bytes32,
+        fast_forward: bool,
         singleton_inner_puzzle_hash: Bytes32,
         singleton_amount: u64,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
 
-        let member = SingletonMember::new(launcher_id);
+        let (member_hash, member_puzzle) = if fast_forward {
+            let member =
+                SingletonMemberWithMode::new(launcher_id, sdk::VAULT_FAST_FORWARD_MESSAGE_MODE);
+            let tree_hash = member.curry_tree_hash();
+            (tree_hash, ctx.curry(member)?)
+        } else {
+            let member = SingletonMember::new(launcher_id);
+            let tree_hash = member.curry_tree_hash();
+            (tree_hash, ctx.curry(member)?)
+        };
 
-        let member_hash = member_puzzle_hash(
-            nonce,
-            restrictions.clone(),
-            member.curry_tree_hash(),
-            config.top_level,
-        );
+        let member_hash =
+            mips_puzzle_hash(nonce, restrictions.clone(), member_hash, config.top_level);
 
-        let member_puzzle = ctx.curry(member)?;
-
-        let member_solution = ctx.alloc(&SingletonMemberSolution::new(
-            singleton_inner_puzzle_hash,
-            singleton_amount,
-        ))?;
+        let member_solution = if fast_forward {
+            ctx.alloc(&SingletonMemberWithModeSolution::new(
+                singleton_inner_puzzle_hash,
+                singleton_amount,
+            ))?
+        } else {
+            ctx.alloc(&SingletonMemberSolution::new(
+                singleton_inner_puzzle_hash,
+                singleton_amount,
+            ))?
+        };
 
         self.spend.lock().unwrap().members.insert(
             member_hash,
@@ -300,14 +395,14 @@ impl MipsSpend {
         config: MemberConfig,
         fixed_puzzle_hash: Bytes32,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
 
         let member = FixedPuzzleMember::new(fixed_puzzle_hash);
 
-        let member_hash = member_puzzle_hash(
+        let member_hash = mips_puzzle_hash(
             nonce,
             restrictions.clone(),
             member.curry_tree_hash(),
@@ -329,12 +424,12 @@ impl MipsSpend {
     }
 
     pub fn custom_member(&self, config: MemberConfig, spend: Spend) -> Result<()> {
-        let ctx = self.klvm.lock().unwrap();
+        let ctx = self.clvk.lock().unwrap();
 
         let nonce = config.nonce.try_into().unwrap();
         let restrictions = convert_restrictions(config.restrictions);
 
-        let member_hash = member_puzzle_hash(
+        let member_hash = mips_puzzle_hash(
             nonce,
             restrictions.clone(),
             ctx.tree_hash(spend.puzzle.1),
@@ -358,7 +453,7 @@ impl MipsSpend {
 
     pub fn timelock(&self, timelock: u64) -> Result<()> {
         let restriction = Timelock::new(timelock);
-        let puzzle = self.klvm.lock().unwrap().curry(restriction)?;
+        let puzzle = self.clvk.lock().unwrap().curry(restriction)?;
         self.spend.lock().unwrap().restrictions.insert(
             restriction.curry_tree_hash(),
             sdk::Spend::new(puzzle, NodePtr::NIL),
@@ -374,7 +469,7 @@ impl MipsSpend {
         delegated_puzzle_validator_list_hash: Bytes32,
         new_right_side_member_hash: Bytes32,
     ) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let restriction = Force1of2RestrictedVariable::new(
             left_side_subtree_hash,
@@ -397,7 +492,7 @@ impl MipsSpend {
     }
 
     pub fn prevent_condition_opcode(&self, condition_opcode: u16) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let restriction = PreventConditionOpcode::new(condition_opcode);
         let puzzle = ctx.curry(restriction)?;
@@ -412,13 +507,27 @@ impl MipsSpend {
     }
 
     pub fn prevent_multiple_create_coins(&self) -> Result<()> {
-        let mut ctx = self.klvm.lock().unwrap();
+        let mut ctx = self.clvk.lock().unwrap();
 
         let puzzle = ctx.alloc_mod::<PreventMultipleCreateCoinsMod>()?;
         let solution = ctx.alloc(&NodePtr::NIL)?;
 
         self.spend.lock().unwrap().restrictions.insert(
-            PREVENT_MULTIPLE_CREATE_COINS_PUZZLE_HASH,
+            PREVENT_MULTIPLE_CREATE_COINS_HASH.into(),
+            sdk::Spend::new(puzzle, solution),
+        );
+
+        Ok(())
+    }
+
+    pub fn force_singleton_recreation(&self) -> Result<()> {
+        let mut ctx = self.clvk.lock().unwrap();
+
+        let puzzle = ctx.alloc_mod::<ForceSingletonRecreationMod>()?;
+        let solution = ctx.alloc(&NodePtr::NIL)?;
+
+        self.spend.lock().unwrap().restrictions.insert(
+            FORCE_SINGLETON_RECREATION_HASH.into(),
             sdk::Spend::new(puzzle, solution),
         );
 

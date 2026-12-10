@@ -1,18 +1,21 @@
 use chik_protocol::{Bytes, Bytes32};
 use chik_puzzle_types::Memos;
 use chik_sdk_types::Condition;
-use klvm_traits::{klvm_quote, match_quote, FromKlvm, ToKlvm};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, ToClvk, clvk_quote, match_quote};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, Spend, SpendContext};
 
-/// The Oracle [`Layer`] enables anyone to spend a coin provided they pay an XCK fee to an address.
+/// The Oracle [`Layer`] enables anyone to spend a coin provided they pay an XCH fee to an address.
 /// It's typically used with [`DelegationLayer`](crate::DelegationLayer).
+///
+/// The puzzle is the quoted conditions `CREATE_COIN` of the fee to the oracle puzzle hash and
+/// `CREATE_PUZZLE_ANNOUNCEMENT` of `$`, so it isn't curried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OracleLayer {
     /// The puzzle hash corresponding to the address the fee should be paid to.
     pub oracle_puzzle_hash: Bytes32,
-    /// The amount of XCK that should be paid to the oracle.
+    /// The amount of XCH that should be paid to the oracle.
     pub oracle_fee: u64,
 }
 
@@ -20,7 +23,7 @@ impl OracleLayer {
     /// Creates a new [`OracleLayer`] if the fee is even.
     /// Returns `None` if the fee is odd, which would make the puzzle invalid.
     pub fn new(oracle_puzzle_hash: Bytes32, oracle_fee: u64) -> Option<Self> {
-        if oracle_fee % 2 != 0 {
+        if !oracle_fee.is_multiple_of(2) {
             return None;
         }
 
@@ -40,7 +43,7 @@ impl Layer for OracleLayer {
         };
 
         let (_q, conditions) =
-            <match_quote!(Vec<Condition<NodePtr>>)>::from_klvm(allocator, puzzle.ptr)?;
+            <match_quote!(Vec<Condition<NodePtr>>)>::from_clvk(allocator, puzzle.ptr)?;
         if conditions.len() != 2 {
             return Ok(None);
         }
@@ -66,7 +69,7 @@ impl Layer for OracleLayer {
             Condition::create_puzzle_announcement(Bytes::new("$".into())),
         ];
 
-        Ok(klvm_quote!(conditions).to_klvm(ctx)?)
+        Ok(clvk_quote!(conditions).to_clvk(ctx)?)
     }
 
     fn construct_solution(
@@ -79,6 +82,7 @@ impl Layer for OracleLayer {
 }
 
 impl OracleLayer {
+    /// Creates a [`Spend`] of the oracle puzzle, which needs no solution.
     pub fn spend(self, ctx: &mut SpendContext) -> Result<Spend, DriverError> {
         let puzzle = self.construct_puzzle(ctx)?;
         let solution = self.construct_solution(ctx, ())?;

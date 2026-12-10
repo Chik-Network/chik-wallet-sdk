@@ -3,9 +3,9 @@ use chik_protocol::Coin;
 use chik_puzzle_types::standard::{StandardArgs, StandardSolution};
 use chik_puzzles::P2_DELEGATED_PUZZLE_OR_HIDDEN_PUZZLE_HASH;
 use chik_sdk_types::Conditions;
-use klvm_traits::{klvm_quote, FromKlvm};
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{FromClvk, clvk_quote};
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, Spend, SpendContext, SpendWithConditions};
 
@@ -19,17 +19,65 @@ pub type P2DelegatedOrHiddenLayer = StandardLayer;
 /// To do this, you calculate a "synthetic key" from the original key and the hidden puzzle hash.
 /// When spending the coin, you can reveal this hidden puzzle and provide the original key.
 /// This functionality is seldom used in Chik, and usually the "default hidden puzzle" is used instead.
-/// The default hidden puzzle is not spendable, so you can only spend XCK coins by signing with your key.
+/// The default hidden puzzle is not spendable, so you can only spend XCH coins by signing with your key.
+///
+/// Spending the coin without the hidden puzzle outputs an `AGG_SIG_ME` condition for the
+/// synthetic key and the tree hash of the delegated puzzle, so the spend bundle must be signed
+/// with the corresponding secret key.
+///
+/// # Example
+///
+/// ```
+/// use chik_sdk_driver::{SpendContext, StandardLayer};
+/// use chik_sdk_test::Simulator;
+/// use chik_sdk_types::Conditions;
+/// use clvk_utils::ToTreeHash;
+///
+/// let mut sim = Simulator::new();
+/// let mut ctx = SpendContext::new();
+///
+/// let alice = sim.bls(1_000);
+/// let bob = sim.bls(0);
+///
+/// // The puzzle hash of the standard layer is the address of the key
+/// let alice_p2 = StandardLayer::new(alice.pk);
+/// assert_eq!(alice_p2.tree_hash(), alice.puzzle_hash.into());
+///
+/// // Send 300 mojos to Bob, and the rest back to Alice as change
+/// let bob_hint = ctx.hint(bob.puzzle_hash)?;
+/// let alice_hint = ctx.hint(alice.puzzle_hash)?;
+///
+/// alice_p2.spend(
+///     &mut ctx,
+///     alice.coin,
+///     Conditions::new()
+///         .create_coin(bob.puzzle_hash, 300, bob_hint)
+///         .create_coin(alice.puzzle_hash, 700, alice_hint),
+/// )?;
+///
+/// sim.spend_coins(ctx.take(), &[alice.sk])?;
+///
+/// let bob_coins = sim.unspent_coins(bob.puzzle_hash, false);
+/// assert!(bob_coins.iter().any(|coin| coin.amount == 300));
+/// # Ok::<(), anyhow::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandardLayer {
+    /// The synthetic public key, which is the original public key offset by the hidden puzzle
+    /// hash (usually the default hidden puzzle hash).
     pub synthetic_key: PublicKey,
 }
 
 impl StandardLayer {
+    /// Creates a [`StandardLayer`] for the synthetic key.
     pub fn new(synthetic_key: PublicKey) -> Self {
         Self { synthetic_key }
     }
 
+    /// Spends the coin by outputting the conditions, and adds the coin spend to the context.
+    ///
+    /// This is a shorthand for [`SpendWithConditions::spend_with_conditions`] followed by
+    /// [`SpendContext::spend`].
     pub fn spend(
         &self,
         ctx: &mut SpendContext,
@@ -40,6 +88,11 @@ impl StandardLayer {
         ctx.spend(coin, spend)
     }
 
+    /// Creates a [`Spend`] that runs the given spend as the delegated puzzle and solution.
+    ///
+    /// The synthetic key must sign the tree hash of the delegated puzzle. Unlike
+    /// [`SpendWithConditions::spend_with_conditions`], the delegated puzzle doesn't need to be a
+    /// quoted list of conditions.
     pub fn delegated_inner_spend(
         &self,
         ctx: &mut SpendContext,
@@ -80,7 +133,7 @@ impl Layer for StandardLayer {
             return Ok(None);
         }
 
-        let args = StandardArgs::from_klvm(allocator, puzzle.args)?;
+        let args = StandardArgs::from_clvk(allocator, puzzle.args)?;
 
         Ok(Some(Self {
             synthetic_key: args.synthetic_key,
@@ -91,7 +144,7 @@ impl Layer for StandardLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(StandardSolution::from_klvm(allocator, solution)?)
+        Ok(StandardSolution::from_clvk(allocator, solution)?)
     }
 }
 
@@ -101,7 +154,7 @@ impl SpendWithConditions for StandardLayer {
         ctx: &mut SpendContext,
         conditions: Conditions,
     ) -> Result<Spend, DriverError> {
-        let delegated_puzzle = ctx.alloc(&klvm_quote!(conditions))?;
+        let delegated_puzzle = ctx.alloc(&clvk_quote!(conditions))?;
         self.construct_spend(
             ctx,
             StandardSolution {

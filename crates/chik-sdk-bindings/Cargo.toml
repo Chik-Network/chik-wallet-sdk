@@ -1,12 +1,12 @@
 [package]
 name = "chik-sdk-bindings"
-version = "0.25.0"
-edition = "2021"
+version = "0.39.0"
+edition = "2024"
 license = "Apache-2.0"
 description = "Underlying implementation of chik-wallet-sdk bindings."
 authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
-homepage = "https://github.com/Chik-Network/chik-wallet-sdk"
-repository = "https://github.com/Chik-Network/chik-wallet-sdk"
+homepage = "https://github.com/xch-dev/chik-wallet-sdk"
+repository = "https://github.com/xch-dev/chik-wallet-sdk"
 readme = { workspace = true }
 keywords = { workspace = true }
 categories = { workspace = true }
@@ -15,26 +15,55 @@ categories = { workspace = true }
 workspace = true
 
 [features]
-napi = []
-wasm = []
-pyo3 = []
+napi = [
+    "dep:chik-sdk-client",
+    "dep:chik-sdk-daemon",
+    "dep:chik-ssl",
+    "dep:tokio",
+    "binky/napi",
+    "chik-sdk-test/full-node-simulator-http",
+    "chik-sdk-test/peer-simulator",
+]
+wasm = ["binky/wasm"]
+pyo3 = [
+    "dep:chik-sdk-client",
+    "dep:chik-sdk-daemon",
+    "dep:chik-ssl",
+    "dep:tokio",
+    "binky/pyo3",
+    "chik-sdk-test/full-node-simulator-http",
+    "chik-sdk-test/peer-simulator",
+]
+uniffi = [
+    "dep:chik-sdk-client",
+    "dep:chik-sdk-daemon",
+    "dep:chik-ssl",
+    "dep:tokio",
+    "binky/uniffi",
+    "chik-sdk-test/full-node-simulator-http",
+    "chik-sdk-test/peer-simulator",
+]
 
 [dependencies]
 chik-sdk-utils = { workspace = true }
-chik-sdk-driver = { workspace = true, features = ["offers"] }
+chik-sdk-driver = { workspace = true, features = ["offer-compression", "action-layer", "chip-0008", "chip-0021", "chip-0035", "chip-0037", "chip-0052", "auction", "pooling"] }
 chik-sdk-coinset = { workspace = true, features = ["native-tls"] }
-chik-sdk-test = { workspace = true }
-chik-sdk-types = { workspace = true }
+chik-sdk-test = { workspace = true, features = ["serde"] }
+chik-sdk-signer = { workspace = true }
+chik-sdk-types = { workspace = true, features = ["chip-0008", "chip-0021", "chip-0035", "chip-0037", "chip-0052", "auction", "pooling"] }
+chik-sdk-client = { workspace = true, optional = true, features = ["native-tls"] }
+chik-sdk-daemon = { workspace = true, optional = true, features = ["native-tls"] }
+chik-ssl = { workspace = true, optional = true }
 chik-protocol = { workspace = true }
 chik-consensus = { workspace = true }
 chik-bls = { workspace = true }
 chik-secp = { workspace = true }
 chik-puzzle-types = { workspace = true }
 chik-puzzles = { workspace = true }
-klvm-utils = { workspace = true }
-klvm-traits = { workspace = true }
+clvk-utils = { workspace = true }
+clvk-traits = { workspace = true }
 chik-traits = { workspace = true }
-klvmr = { workspace = true }
+clvkr = { workspace = true }
 binky = { workspace = true }
 bip39 = { workspace = true }
 hex = { workspace = true }
@@ -43,4 +72,6 @@ rand = { workspace = true }
 rand_chacha = { workspace = true }
 num-bigint = { workspace = true }
 paste = { workspace = true }
-klvm_tools_rs = { workspace = true }
+chiklisp = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros"], optional = true }
+serde = { workspace = true }

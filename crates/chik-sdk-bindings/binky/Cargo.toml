@@ -1,38 +1,46 @@
 [package]
 name = "binky"
-version = "0.25.0"
-edition = "2021"
+version = "0.39.0"
+edition = "2024"
 license = "Apache-2.0"
 description = "Generator for chik-wallet-sdk bindings."
 authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
-homepage = "https://github.com/Chik-Network/chik-wallet-sdk"
-repository = "https://github.com/Chik-Network/chik-wallet-sdk"
+homepage = "https://github.com/xch-dev/chik-wallet-sdk"
+repository = "https://github.com/xch-dev/chik-wallet-sdk"
 readme = { workspace = true }
 keywords = { workspace = true }
 categories = { workspace = true }
 
+[lints]
+workspace = true
+
 [features]
-napi = ["dep:napi"]
+napi = ["dep:napi", "dep:chik-sdk-client", "dep:chik-sdk-daemon", "dep:chik-ssl", "chik-sdk-test/peer-simulator"]
 wasm = ["dep:js-sys"]
-pyo3 = ["dep:pyo3"]
+pyo3 = ["dep:pyo3", "dep:chik-sdk-client", "dep:chik-sdk-daemon", "dep:chik-ssl", "chik-sdk-test/peer-simulator"]
+uniffi = ["dep:chik-sdk-client", "dep:chik-sdk-daemon", "dep:chik-ssl", "dep:tokio", "chik-sdk-test/peer-simulator"]
 
 [dependencies]
 thiserror = { workspace = true }
 napi = { workspace = true, default-features = false, optional = true, features = ["napi6"] }
 pyo3 = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 chik-protocol = { workspace = true }
 chik-traits = { workspace = true }
-bech32 = { workspace = true }
 bip39 = { workspace = true }
 hex = { workspace = true }
 chik-bls = { workspace = true }
 chik-sdk-utils = { workspace = true }
-chik-sdk-driver = { workspace = true, features = ["offers"] }
+chik-sdk-driver = { workspace = true, features = ["offer-compression"] }
 chik-sdk-test = { workspace = true }
+chik-sdk-signer = { workspace = true }
+chik-sdk-client = { workspace = true, optional = true }
+chik-sdk-daemon = { workspace = true, optional = true }
+chik-ssl = { workspace = true, optional = true }
 reqwest = { workspace = true }
-klvmr = { workspace = true }
-klvm-traits = { workspace = true }
-klvm-utils = { workspace = true }
+clvkr = { workspace = true }
+clvk-traits = { workspace = true }
+clvk-utils = { workspace = true }
 signature = { workspace = true }
 num-bigint = { workspace = true }

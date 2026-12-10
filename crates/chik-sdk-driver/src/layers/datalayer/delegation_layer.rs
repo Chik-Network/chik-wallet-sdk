@@ -1,15 +1,18 @@
 use chik_protocol::Bytes32;
 use chik_sdk_types::puzzles::{
-    DelegationLayerArgs, DelegationLayerSolution, DELEGATION_LAYER_PUZZLE_HASH,
+    DELEGATION_LAYER_PUZZLE_HASH, DelegationLayerArgs, DelegationLayerSolution,
 };
-use klvm_traits::FromKlvm;
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::FromClvk;
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
 #[allow(clippy::doc_markdown)]
-/// The Delegation [`Layer`] is used to enable DataLayer delegation capabilities
+/// The Delegation [`Layer`] is used to enable DataLayer delegation capabilities.
 /// For more information, see CHIP-0035.
+///
+/// The owner puzzle can spend the store freely. Other puzzles can spend it if their hash is in the
+/// merkle tree of delegated puzzles, and the solution includes a merkle proof for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DelegationLayer {
     /// Launcher ID of the singleton outer layer. Used as the default hint when recreating this layer.
@@ -21,6 +24,7 @@ pub struct DelegationLayer {
 }
 
 impl DelegationLayer {
+    /// Creates a [`DelegationLayer`] from its curried values.
     pub fn new(launcher_id: Bytes32, owner_puzzle_hash: Bytes32, merkle_root: Bytes32) -> Self {
         Self {
             launcher_id,
@@ -42,7 +46,7 @@ impl Layer for DelegationLayer {
             return Ok(None);
         }
 
-        let args = DelegationLayerArgs::from_klvm(allocator, puzzle.args)?;
+        let args = DelegationLayerArgs::from_clvk(allocator, puzzle.args)?;
 
         Ok(Some(Self {
             launcher_id: args.launcher_id,
@@ -55,7 +59,7 @@ impl Layer for DelegationLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(DelegationLayerSolution::<NodePtr, NodePtr>::from_klvm(
+        Ok(DelegationLayerSolution::<NodePtr, NodePtr>::from_clvk(
             allocator, solution,
         )?)
     }

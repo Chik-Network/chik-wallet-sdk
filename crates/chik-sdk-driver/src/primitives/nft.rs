@@ -1,36 +1,33 @@
-use bigdecimal::{BigDecimal, RoundingMode, ToPrimitive};
 use chik_protocol::{Bytes32, Coin};
 use chik_puzzle_types::{
+    LineageProof, Proof,
     nft::{NftOwnershipLayerSolution, NftStateLayerSolution},
     offer::{NotarizedPayment, SettlementPaymentsSolution},
-    singleton::{SingletonArgs, SingletonSolution},
-    LineageProof, Proof,
+    singleton::SingletonSolution,
 };
 use chik_puzzles::SETTLEMENT_PAYMENT_HASH;
 use chik_sdk_types::{
-    conditions::{NewMetadataOutput, TradePrice, TransferNft},
-    run_puzzle, Condition, Conditions,
+    Conditions,
+    conditions::{TradePrice, TransferNft},
 };
 use chik_sha2::Sha256;
-use klvm_traits::{klvm_list, FromKlvm, ToKlvm};
-use klvm_utils::{tree_hash, ToTreeHash};
-use klvmr::{Allocator, NodePtr};
+use clvk_traits::{ToClvk, clvk_list};
+use clvk_utils::tree_hash;
+use clvkr::{Allocator, NodePtr};
 
 use crate::{
-    DriverError, Layer, NftOwnershipLayer, NftStateLayer, Puzzle, RoyaltyTransferLayer,
-    SettlementLayer, SingletonLayer, Spend, SpendContext, SpendWithConditions,
+    DriverError, HashedPtr, Layer, Puzzle, SettlementLayer, Singleton, SingletonInfo, Spend,
+    SpendContext, SpendWithConditions,
 };
 
 mod metadata_update;
 mod nft_info;
 mod nft_launcher;
 mod nft_mint;
-mod nft_owner;
 
 pub use metadata_update::*;
 pub use nft_info::*;
 pub use nft_mint::*;
-pub use nft_owner::*;
 
 /// Contains all information needed to spend the outer puzzles of NFT coins.
 /// The [`NftInfo`] is used to construct the puzzle, but the [`Proof`] is needed for the solution.
@@ -41,104 +38,76 @@ pub use nft_owner::*;
 /// This type should contain all of the information you need to store in a database for later.
 /// As long as you can figure out what puzzle the p2 puzzle hash corresponds to and spend it,
 /// you have enough information to spend the NFT coin.
-#[must_use]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Nft<M> {
-    /// The coin that this [`Nft`] represents. Its puzzle hash should match the [`NftInfo::puzzle_hash`].
-    pub coin: Coin,
+///
+/// # Example
+///
+/// Mint an NFT and transfer it to a new owner:
+///
+/// ```
+/// use chik_protocol::Bytes32;
+/// use chik_puzzle_types::nft::NftMetadata;
+/// use chik_sdk_driver::{Launcher, NftMint, SpendContext, StandardLayer};
+/// use chik_sdk_test::Simulator;
+/// use chik_sdk_types::Conditions;
+///
+/// let mut sim = Simulator::new();
+/// let ctx = &mut SpendContext::new();
+///
+/// let alice = sim.bls(1);
+/// let alice_p2 = StandardLayer::new(alice.pk);
+///
+/// // Mint an NFT owned by Alice with a 3% royalty paid to her puzzle hash.
+/// let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+/// let mint = NftMint::new(metadata, alice.puzzle_hash, 300, None);
+/// let (mint_nft, nft) = Launcher::new(alice.coin.coin_id(), 1).mint_nft(ctx, &mint)?;
+/// alice_p2.spend(ctx, alice.coin, mint_nft)?;
+/// sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+///
+/// assert_eq!(nft.info.p2_puzzle_hash, alice.puzzle_hash);
+/// assert_eq!(nft.info.royalty_basis_points, 300);
+/// assert!(sim.coin_state(nft.coin.coin_id()).is_some());
+///
+/// // Transfer the NFT to Bob.
+/// let bob_puzzle_hash = Bytes32::new([1; 32]);
+/// let nft = nft.transfer(ctx, &alice_p2, bob_puzzle_hash, Conditions::new())?;
+/// sim.spend_coins(ctx.take(), &[alice.sk])?;
+///
+/// assert_eq!(nft.info.p2_puzzle_hash, bob_puzzle_hash);
+/// assert!(sim.coin_state(nft.coin.coin_id()).is_some());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+pub type Nft = Singleton<NftInfo>;
 
-    /// The proof is needed by the singleton puzzle to prove that this coin is a legitimate singleton.
-    /// It's typically obtained by looking up and parsing the parent coin.
-    ///
-    /// Note that while the proof will be a [`LineageProof`] for most coins, for the first singleton
-    /// in the lineage it will be an [`EveProof`](chik_puzzle_types::EveProof) instead.
-    /// However, the eve coin is typically unhinted and spent in the same transaction as it was created,
-    /// so this is not relevant for database storage or syncing unspent coins.
-    pub proof: Proof,
-
-    /// The information needed to construct the outer puzzle of an NFT. See [`NftInfo`] for more details.
-    pub info: NftInfo<M>,
-}
-
-impl<M> Nft<M> {
-    pub fn new(coin: Coin, proof: Proof, info: NftInfo<M>) -> Self {
-        Nft { coin, proof, info }
-    }
-
-    pub fn with_metadata<N>(self, metadata: N) -> Nft<N> {
-        Nft {
-            coin: self.coin,
-            proof: self.proof,
-            info: self.info.with_metadata(metadata),
-        }
-    }
-}
-
-impl<M> Nft<M>
-where
-    M: ToTreeHash,
-{
-    /// Creates a [`LineageProof`] for which would be valid for any children created by this [`Nft`].
-    pub fn child_lineage_proof(&self) -> LineageProof {
-        LineageProof {
-            parent_parent_coin_info: self.coin.parent_coin_info,
-            parent_inner_puzzle_hash: self.info.inner_puzzle_hash().into(),
-            parent_amount: self.coin.amount,
-        }
-    }
-
+impl Nft {
     /// Creates a new [`Nft`] that represents a child of this one.
-    pub fn child<N>(
+    pub fn child(
         &self,
         p2_puzzle_hash: Bytes32,
         current_owner: Option<Bytes32>,
-        metadata: N,
-    ) -> Nft<N>
-    where
-        M: Clone,
-        N: ToTreeHash,
-    {
-        self.child_with(NftInfo {
-            current_owner,
-            p2_puzzle_hash,
-            ..self.info.clone().with_metadata(metadata)
-        })
-    }
-
-    /// Creates a new [`Nft`] that represents a child of this one.
-    ///
-    /// You can specify the [`NftInfo`] to use for the child manually.
-    /// In most cases, you will want to use [`Nft::child`] instead.
-    ///
-    /// It's important to use the right [`NftInfo`] beforehand, otherwise
-    /// the puzzle hash of the child will not match the one expected by the coin.
-    pub fn child_with<N>(&self, info: NftInfo<N>) -> Nft<N>
-    where
-        N: ToTreeHash,
-    {
-        Nft::new(
-            Coin::new(
-                self.coin.coin_id(),
-                SingletonArgs::curry_tree_hash(info.launcher_id, info.inner_puzzle_hash()).into(),
-                self.coin.amount,
-            ),
-            Proof::Lineage(self.child_lineage_proof()),
-            info,
+        metadata: HashedPtr,
+        amount: u64,
+    ) -> Nft {
+        self.child_with(
+            NftInfo {
+                metadata,
+                current_owner,
+                p2_puzzle_hash,
+                ..self.info
+            },
+            amount,
         )
     }
-}
 
-impl<M> Nft<M>
-where
-    M: ToKlvm<Allocator> + FromKlvm<Allocator> + Clone,
-{
     /// Spends this NFT coin with the provided inner spend.
     /// The spend is added to the [`SpendContext`] for convenience.
-    pub fn spend(&self, ctx: &mut SpendContext, inner_spend: Spend) -> Result<(), DriverError> {
-        let layers = self.info.clone().into_layers(inner_spend.puzzle);
+    ///
+    /// Returns the child [`Nft`], which is inferred from the inner spend's conditions with
+    /// [`NftInfo::child_from_p2_spend`]. Returns [`DriverError::MissingChild`] if the inner
+    /// spend doesn't create an odd-amount coin.
+    pub fn spend(&self, ctx: &mut SpendContext, inner_spend: Spend) -> Result<Self, DriverError> {
+        let layers = self.info.into_layers(inner_spend.puzzle);
 
-        let puzzle = layers.construct_puzzle(ctx)?;
-        let solution = layers.construct_solution(
+        let spend = layers.construct_spend(
             ctx,
             SingletonSolution {
                 lineage_proof: self.proof,
@@ -151,9 +120,11 @@ where
             },
         )?;
 
-        ctx.spend(self.coin, Spend::new(puzzle, solution))?;
+        ctx.spend(self.coin, spend)?;
 
-        Ok(())
+        let (info, create_coin) = self.info.child_from_p2_spend(ctx, inner_spend)?;
+
+        Ok(self.child_with(info, create_coin.amount))
     }
 
     /// Spends this NFT coin with a [`Layer`] that supports [`SpendWithConditions`].
@@ -166,7 +137,7 @@ where
         ctx: &mut SpendContext,
         inner: &I,
         conditions: Conditions,
-    ) -> Result<(), DriverError>
+    ) -> Result<Self, DriverError>
     where
         I: SpendWithConditions,
     {
@@ -175,22 +146,22 @@ where
     }
 
     /// Transfers this NFT coin to a new p2 puzzle hash and runs the metadata updater with the
-    /// provided spend.
+    /// provided spend, such as one from [`MetadataUpdate::spend`].
+    ///
+    /// The child is hinted with the new p2 puzzle hash. The current owner is left unchanged.
     ///
     /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
     /// use [`Nft::spend_with`] instead.
-    pub fn transfer_with_metadata<I, N>(
+    pub fn transfer_with_metadata<I>(
         self,
         ctx: &mut SpendContext,
         inner: &I,
         p2_puzzle_hash: Bytes32,
         metadata_update: Spend,
         extra_conditions: Conditions,
-    ) -> Result<Nft<N>, DriverError>
+    ) -> Result<Nft, DriverError>
     where
         I: SpendWithConditions,
-        N: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash,
-        M: ToTreeHash,
     {
         let memos = ctx.hint(p2_puzzle_hash)?;
 
@@ -200,24 +171,13 @@ where
             extra_conditions
                 .create_coin(p2_puzzle_hash, self.coin.amount, memos)
                 .update_nft_metadata(metadata_update.puzzle, metadata_update.solution),
-        )?;
-
-        let metadata_updater_solution = ctx.alloc(&klvm_list!(
-            self.info.metadata.clone(),
-            self.info.metadata_updater_puzzle_hash,
-            metadata_update.solution
-        ))?;
-        let ptr = ctx.run(metadata_update.puzzle, metadata_updater_solution)?;
-        let output = ctx.extract::<NewMetadataOutput<N, NodePtr>>(ptr)?;
-
-        Ok(self.child(
-            p2_puzzle_hash,
-            self.info.current_owner,
-            output.metadata_info.new_metadata,
-        ))
+        )
     }
 
     /// Transfers this NFT coin to a new p2 puzzle hash.
+    ///
+    /// The child is hinted with the new p2 puzzle hash. The current owner is left unchanged,
+    /// so use [`Nft::assign_owner`] if you also need to unassign or change it.
     ///
     /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
     /// use [`Nft::spend_with`] instead.
@@ -227,9 +187,8 @@ where
         inner: &I,
         p2_puzzle_hash: Bytes32,
         extra_conditions: Conditions,
-    ) -> Result<Nft<M>, DriverError>
+    ) -> Result<Nft, DriverError>
     where
-        M: ToTreeHash,
         I: SpendWithConditions,
     {
         let memos = ctx.hint(p2_puzzle_hash)?;
@@ -238,15 +197,15 @@ where
             ctx,
             inner,
             extra_conditions.create_coin(p2_puzzle_hash, self.coin.amount, memos),
-        )?;
-
-        let metadata = self.info.metadata.clone();
-
-        Ok(self.child(p2_puzzle_hash, self.info.current_owner, metadata))
+        )
     }
 
     /// Transfers this NFT coin to the settlement puzzle hash and runs the transfer program to
     /// remove the assigned owner and reveal the trade prices for the offer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the assignment returns conditions, which can't happen because the owner is removed.
     ///
     /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
     /// use [`Nft::spend_with`] instead.
@@ -256,14 +215,13 @@ where
         inner: &I,
         trade_prices: Vec<TradePrice>,
         extra_conditions: Conditions,
-    ) -> Result<Nft<M>, DriverError>
+    ) -> Result<Nft, DriverError>
     where
-        M: ToTreeHash,
         I: SpendWithConditions,
     {
         let transfer_condition = TransferNft::new(None, trade_prices, None);
 
-        let (conditions, nft) = self.transfer_with_condition(
+        let (conditions, nft) = self.assign_owner(
             ctx,
             inner,
             SETTLEMENT_PAYMENT_HASH.into(),
@@ -282,64 +240,11 @@ where
         self,
         ctx: &mut SpendContext,
         notarized_payments: Vec<NotarizedPayment>,
-    ) -> Result<Nft<M>, DriverError>
-    where
-        M: ToTreeHash,
-    {
-        let outputs: Vec<Bytes32> = notarized_payments
-            .iter()
-            .flat_map(|item| &item.payments)
-            .filter_map(|payment| {
-                if payment.amount % 2 == 1 {
-                    Some(payment.puzzle_hash)
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        assert_eq!(outputs.len(), 1);
-
+    ) -> Result<Nft, DriverError> {
         let inner_spend = SettlementLayer
             .construct_spend(ctx, SettlementPaymentsSolution { notarized_payments })?;
 
-        self.spend(ctx, inner_spend)?;
-
-        Ok(self.child(outputs[0], None, self.info.metadata.clone()))
-    }
-
-    /// Transfers this NFT coin to a new p2 puzzle hash and assigns a new owner to it (for example, a DID).
-    ///
-    /// This will return the conditions that must be emitted by the singleton you're assigning the NFT to.
-    /// The singleton must be spent in the same spend bundle as the NFT spend and emit these conditions.
-    ///
-    /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
-    /// use [`Nft::spend_with`] instead.
-    pub fn assign_owner<I>(
-        self,
-        ctx: &mut SpendContext,
-        inner: &I,
-        p2_puzzle_hash: Bytes32,
-        new_owner: Option<NftOwner>,
-        extra_conditions: Conditions,
-    ) -> Result<(Conditions, Nft<M>), DriverError>
-    where
-        M: ToTreeHash,
-        I: SpendWithConditions,
-    {
-        let transfer_condition = TransferNft::new(
-            new_owner.map(|owner| owner.launcher_id),
-            Vec::new(),
-            new_owner.map(|owner| owner.singleton_inner_puzzle_hash),
-        );
-
-        self.transfer_with_condition(
-            ctx,
-            inner,
-            p2_puzzle_hash,
-            transfer_condition,
-            extra_conditions,
-        )
+        self.spend(ctx, inner_spend)
     }
 
     /// Transfers this NFT coin to a new p2 puzzle hash and runs the transfer program.
@@ -351,16 +256,15 @@ where
     ///
     /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
     /// use [`Nft::spend_with`] instead.
-    pub fn transfer_with_condition<I>(
+    pub fn assign_owner<I>(
         self,
         ctx: &mut SpendContext,
         inner: &I,
         p2_puzzle_hash: Bytes32,
         transfer_condition: TransferNft,
         extra_conditions: Conditions,
-    ) -> Result<(Conditions, Nft<M>), DriverError>
+    ) -> Result<(Conditions, Nft), DriverError>
     where
-        M: ToTreeHash,
         I: SpendWithConditions,
     {
         let launcher_id = transfer_condition.launcher_id;
@@ -378,7 +282,7 @@ where
 
         let memos = ctx.hint(p2_puzzle_hash)?;
 
-        self.spend_with(
+        let child = self.spend_with(
             ctx,
             inner,
             extra_conditions
@@ -386,18 +290,9 @@ where
                 .with(transfer_condition),
         )?;
 
-        let metadata = self.info.metadata.clone();
-
-        let child = self.child(p2_puzzle_hash, launcher_id, metadata);
-
         Ok((assignment_conditions, child))
     }
-}
 
-impl<M> Nft<M>
-where
-    M: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash,
-{
     /// Parses the child of an [`Nft`] from the parent coin spend.
     ///
     /// This can be used to construct a valid spendable [`Nft`] for a hinted coin.
@@ -405,123 +300,137 @@ where
     /// ensure it matches the hinted coin.
     ///
     /// This will automatically run the transfer program or metadata updater, if
-    /// they are revealed in the p2 puzzle's output conditions. This way the returned
+    /// they are revealed in the p2 spend's output conditions. This way the returned
     /// [`Nft`] will have the correct owner (if present) and metadata.
+    ///
+    /// Returns [`None`] if the parent is not an NFT, and [`DriverError::MissingChild`]
+    /// if the parent was spent without creating an odd-amount child.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use chik_puzzle_types::nft::NftMetadata;
+    /// use chik_sdk_driver::{Launcher, Nft, NftMint, Puzzle, SpendContext, StandardLayer};
+    /// use chik_sdk_test::Simulator;
+    /// use chik_sdk_types::Conditions;
+    ///
+    /// let mut sim = Simulator::new();
+    /// let ctx = &mut SpendContext::new();
+    ///
+    /// let alice = sim.bls(1);
+    /// let alice_p2 = StandardLayer::new(alice.pk);
+    ///
+    /// let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+    /// let mint = NftMint::new(metadata, alice.puzzle_hash, 300, None);
+    /// let (mint_nft, nft) = Launcher::new(alice.coin.coin_id(), 1).mint_nft(ctx, &mint)?;
+    /// alice_p2.spend(ctx, alice.coin, mint_nft)?;
+    /// let child = nft.transfer(ctx, &alice_p2, alice.puzzle_hash, Conditions::new())?;
+    /// sim.spend_coins(ctx.take(), &[alice.sk])?;
+    ///
+    /// // Look up the parent's spend and parse the child NFT from it.
+    /// let parent_spend = sim.coin_spend(nft.coin.coin_id()).unwrap();
+    /// let parent_puzzle = ctx.alloc(&parent_spend.puzzle_reveal)?;
+    /// let parent_puzzle = Puzzle::parse(ctx, parent_puzzle);
+    /// let parent_solution = ctx.alloc(&parent_spend.solution)?;
+    ///
+    /// let parsed = Nft::parse_child(ctx, nft.coin, parent_puzzle, parent_solution)?
+    ///     .expect("the parent is an NFT");
+    /// assert_eq!(parsed, child);
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn parse_child(
         allocator: &mut Allocator,
         parent_coin: Coin,
         parent_puzzle: Puzzle,
         parent_solution: NodePtr,
-    ) -> Result<Option<Self>, DriverError>
-    where
-        Self: Sized,
-        M: Clone,
-    {
-        let Some(singleton_layer) =
-            SingletonLayer::<Puzzle>::parse_puzzle(allocator, parent_puzzle)?
-        else {
+    ) -> Result<Option<Self>, DriverError> {
+        Self::parse_child_with_transfer(allocator, parent_coin, parent_puzzle, parent_solution)
+            .map(|parsed| parsed.map(|(nft, _)| nft))
+    }
+
+    pub(crate) fn parse_child_with_transfer(
+        allocator: &mut Allocator,
+        parent_coin: Coin,
+        parent_puzzle: Puzzle,
+        parent_solution: NodePtr,
+    ) -> Result<Option<(Self, Option<TransferNft>)>, DriverError> {
+        let Some((parent_info, p2_puzzle)) = NftInfo::parse(allocator, parent_puzzle)? else {
             return Ok(None);
         };
 
-        let Some(inner_layers) =
-            NftStateLayer::<M, NftOwnershipLayer<RoyaltyTransferLayer, Puzzle>>::parse_puzzle(
-                allocator,
-                singleton_layer.inner_puzzle,
-            )?
-        else {
-            return Ok(None);
-        };
+        let p2_solution =
+            StandardNftLayers::<HashedPtr, Puzzle>::parse_solution(allocator, parent_solution)?
+                .inner_solution
+                .inner_solution
+                .inner_solution;
 
-        let parent_solution = SingletonLayer::<
-            NftStateLayer<M, NftOwnershipLayer<RoyaltyTransferLayer, Puzzle>>,
-        >::parse_solution(allocator, parent_solution)?;
+        let (info, create_coin, transfer) = parent_info.child_and_transfer_from_p2_spend(
+            allocator,
+            Spend::new(p2_puzzle.ptr(), p2_solution),
+        )?;
 
-        let inner_puzzle = inner_layers.inner_puzzle.inner_puzzle;
-        let inner_solution = parent_solution.inner_solution.inner_solution.inner_solution;
-
-        let output = run_puzzle(allocator, inner_puzzle.ptr(), inner_solution)?;
-        let conditions = Vec::<Condition>::from_klvm(allocator, output)?;
-
-        let mut create_coin = None;
-        let mut new_owner = None;
-        let mut new_metadata = None;
-
-        for condition in conditions {
-            match condition {
-                Condition::CreateCoin(condition) if condition.amount % 2 == 1 => {
-                    create_coin = Some(condition);
-                }
-                Condition::TransferNft(condition) => {
-                    new_owner = Some(condition);
-                }
-                Condition::UpdateNftMetadata(condition) => {
-                    new_metadata = Some(condition);
-                }
-                _ => {}
-            }
-        }
-
-        let Some(create_coin) = create_coin else {
-            return Err(DriverError::MissingChild);
-        };
-
-        let mut layers = SingletonLayer::new(singleton_layer.launcher_id, inner_layers);
-
-        if let Some(new_owner) = new_owner {
-            layers.inner_puzzle.inner_puzzle.current_owner = new_owner.launcher_id;
-        }
-
-        if let Some(new_metadata) = new_metadata {
-            let metadata_updater_solution = klvm_list!(
-                layers.inner_puzzle.metadata.clone(),
-                layers.inner_puzzle.metadata_updater_puzzle_hash,
-                new_metadata.updater_solution
-            )
-            .to_klvm(allocator)?;
-
-            let output = run_puzzle(
-                allocator,
-                new_metadata.updater_puzzle_reveal,
-                metadata_updater_solution,
-            )?;
-
-            let output =
-                NewMetadataOutput::<M, NodePtr>::from_klvm(allocator, output)?.metadata_info;
-            layers.inner_puzzle.metadata = output.new_metadata;
-            layers.inner_puzzle.metadata_updater_puzzle_hash = output.new_updater_puzzle_hash;
-        }
-
-        let mut info = NftInfo::from_layers(layers);
-        info.p2_puzzle_hash = create_coin.puzzle_hash;
-
-        Ok(Some(Self {
+        let nft = Self {
             coin: Coin::new(
                 parent_coin.coin_id(),
-                SingletonArgs::curry_tree_hash(info.launcher_id, info.inner_puzzle_hash()).into(),
+                info.puzzle_hash().into(),
                 create_coin.amount,
             ),
             proof: Proof::Lineage(LineageProof {
                 parent_parent_coin_info: parent_coin.parent_coin_info,
-                parent_inner_puzzle_hash: singleton_layer.inner_puzzle.curried_puzzle_hash().into(),
+                parent_inner_puzzle_hash: parent_info.inner_puzzle_hash().into(),
                 parent_amount: parent_coin.amount,
             }),
             info,
-        }))
+        };
+
+        Ok(Some((nft, transfer)))
+    }
+
+    /// Parses an [`Nft`] and its p2 spend from a coin spend.
+    ///
+    /// If the puzzle is not an NFT, this will return [`None`] instead of an error.
+    /// However, if the puzzle should have been an NFT but had a parsing error, this will return an error.
+    pub fn parse(
+        allocator: &Allocator,
+        coin: Coin,
+        puzzle: Puzzle,
+        solution: NodePtr,
+    ) -> Result<Option<(Self, Puzzle, NodePtr)>, DriverError> {
+        let Some((nft_info, p2_puzzle)) = NftInfo::parse(allocator, puzzle)? else {
+            return Ok(None);
+        };
+
+        let solution = StandardNftLayers::<HashedPtr, Puzzle>::parse_solution(allocator, solution)?;
+
+        let p2_solution = solution.inner_solution.inner_solution.inner_solution;
+
+        Ok(Some((
+            Self::new(coin, solution.lineage_proof, nft_info),
+            p2_puzzle,
+            p2_solution,
+        )))
     }
 }
 
+/// Calculates the id of the puzzle announcement that an NFT creates when its ownership layer
+/// processes the given [`TransferNft`] condition.
+///
+/// This is the hash of `nft_full_puzzle_hash`, the `0xad4c` prefix, and the tree hash of the
+/// condition's launcher id, trade prices, and singleton inner puzzle hash. The new owner
+/// singleton must assert this announcement, and must also create a puzzle announcement of the
+/// NFT's launcher id for the NFT's transfer program to assert. See [`Nft::assign_owner`].
 pub fn assignment_puzzle_announcement_id(
     nft_full_puzzle_hash: Bytes32,
     new_nft_owner: &TransferNft,
 ) -> Bytes32 {
     let mut allocator = Allocator::new();
 
-    let new_nft_owner_args = klvm_list!(
+    let new_nft_owner_args = clvk_list!(
         new_nft_owner.launcher_id,
         &new_nft_owner.trade_prices,
         new_nft_owner.singleton_inner_puzzle_hash
     )
-    .to_klvm(&mut allocator)
+    .to_clvk(&mut allocator)
     .unwrap();
 
     let mut hasher = Sha256::new();
@@ -532,32 +441,17 @@ pub fn assignment_puzzle_announcement_id(
     Bytes32::new(hasher.finalize())
 }
 
-pub fn calculate_nft_trace_price(amount: u64, nft_count: usize) -> Option<u64> {
-    let amount = BigDecimal::from(amount);
-    let nft_count = BigDecimal::from(nft_count as u64);
-    floor(amount / nft_count).to_u64()
-}
-
-pub fn calculate_nft_royalty(trade_price: u64, royalty_percentage: u16) -> Option<u64> {
-    let trade_price = BigDecimal::from(trade_price);
-    let royalty_percentage = BigDecimal::from(royalty_percentage);
-    let percent = royalty_percentage / BigDecimal::from(10_000);
-    floor(trade_price * percent).to_u64()
-}
-
-#[allow(clippy::needless_pass_by_value)]
-fn floor(amount: BigDecimal) -> BigDecimal {
-    amount.with_scale_round(0, RoundingMode::Floor)
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{IntermediateLauncher, Launcher, NftMint, StandardLayer};
+    use std::slice;
+
+    use crate::{IntermediateLauncher, Launcher, NftMint, SingletonInfo, StandardLayer};
 
     use super::*;
 
     use chik_puzzle_types::nft::NftMetadata;
     use chik_sdk_test::Simulator;
+    use clvk_utils::ToTreeHash;
 
     #[test]
     fn test_nft_transfer() -> anyhow::Result<()> {
@@ -571,16 +465,22 @@ mod tests {
             Launcher::new(alice.coin.coin_id(), 1).create_simple_did(ctx, &alice_p2)?;
         alice_p2.spend(ctx, alice.coin, create_did)?;
 
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+
         let mint = NftMint::new(
-            NftMetadata::default(),
+            metadata,
             alice.puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
         let (mint_nft, nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
-            .mint_nft(ctx, mint)?;
+            .mint_nft(ctx, &mint)?;
         let _did = did.update(ctx, &alice_p2, mint_nft)?;
         let _nft = nft.transfer(ctx, &alice_p2, alice.puzzle_hash, Conditions::new())?;
 
@@ -601,29 +501,43 @@ mod tests {
             Launcher::new(alice.coin.coin_id(), 1).create_simple_did(ctx, &alice_p2)?;
         alice_p2.spend(ctx, alice.coin, create_did)?;
 
+        let metadata = ctx.alloc_hashed(&NftMetadata::default())?;
+
         let mint = NftMint::new(
-            NftMetadata::default(),
+            metadata,
             alice.puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
         let (mint_nft, mut nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
-            .mint_nft(ctx, mint)?;
+            .mint_nft(ctx, &mint)?;
 
         let mut did = did.update(ctx, &alice_p2, mint_nft)?;
 
-        sim.spend_coins(ctx.take(), &[alice.sk.clone()])?;
+        sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
         for i in 0..5 {
-            let nft_owner = NftOwner::from_did_info(&did.info);
+            let transfer_condition = TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            );
 
             let (spend_nft, new_nft) = nft.assign_owner(
                 ctx,
                 &alice_p2,
                 alice.puzzle_hash,
-                if i % 2 == 0 { Some(nft_owner) } else { None },
+                if i % 2 == 0 {
+                    transfer_condition
+                } else {
+                    TransferNft::new(None, Vec::new(), None)
+                },
                 Conditions::new(),
             )?;
 
@@ -648,25 +562,50 @@ mod tests {
             Launcher::new(alice.coin.coin_id(), 1).create_simple_did(ctx, &alice_p2)?;
         alice_p2.spend(ctx, alice.coin, create_did)?;
 
+        let metadata = ctx.alloc_hashed(&NftMetadata {
+            data_uris: vec!["example.com".to_string()],
+            data_hash: Some(Bytes32::default()),
+            ..Default::default()
+        })?;
+
         let mint = NftMint::new(
-            NftMetadata {
-                data_uris: vec!["example.com".to_string()],
-                data_hash: Some(Bytes32::default()),
-                ..Default::default()
-            },
+            metadata,
             alice.puzzle_hash,
             300,
-            Some(NftOwner::from_did_info(&did.info)),
+            Some(TransferNft::new(
+                Some(did.info.launcher_id),
+                Vec::new(),
+                Some(did.info.inner_puzzle_hash().into()),
+            )),
         );
 
         let (mint_nft, nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
-            .mint_nft(ctx, mint)?;
+            .mint_nft(ctx, &mint)?;
         let _did = did.update(ctx, &alice_p2, mint_nft)?;
 
-        let metadata_update = MetadataUpdate::NewDataUri("another.com".to_string()).spend(ctx)?;
-        let parent_nft = nft.clone();
-        let nft: Nft<NftMetadata> = nft.transfer_with_metadata(
+        let metadata_update = MetadataUpdate {
+            kind: UriKind::Data,
+            uri: "another.com".to_string(),
+        }
+        .spend(ctx)?;
+
+        let mismatched_updater = ctx.alloc(&())?;
+        let error = run_metadata_updater(
+            ctx,
+            &nft.info.metadata,
+            nft.info.metadata_updater_puzzle_hash,
+            mismatched_updater,
+            metadata_update.solution,
+        )
+        .expect_err("metadata updater puzzle hash should not match");
+        assert!(matches!(
+            error,
+            DriverError::MetadataUpdaterPuzzleHashMismatch
+        ));
+
+        let parent_nft = nft;
+        let nft = nft.transfer_with_metadata(
             ctx,
             &alice_p2,
             alice.puzzle_hash,
@@ -675,15 +614,16 @@ mod tests {
         )?;
 
         assert_eq!(
-            nft.info.metadata,
+            nft.info.metadata.tree_hash(),
             NftMetadata {
                 data_uris: vec!["another.com".to_string(), "example.com".to_string()],
                 data_hash: Some(Bytes32::default()),
                 ..Default::default()
             }
+            .tree_hash()
         );
 
-        let child_nft = nft.clone();
+        let child_nft = nft;
         let _nft = nft.transfer(ctx, &alice_p2, alice.puzzle_hash, Conditions::new())?;
 
         sim.spend_coins(ctx.take(), &[alice.sk])?;
@@ -697,13 +637,12 @@ mod tests {
             .solution(parent_nft.coin.coin_id())
             .expect("missing solution");
 
-        let parent_puzzle = parent_puzzle.to_klvm(ctx)?;
+        let parent_puzzle = parent_puzzle.to_clvk(ctx)?;
         let parent_puzzle = Puzzle::parse(ctx, parent_puzzle);
-        let parent_solution = parent_solution.to_klvm(ctx)?;
+        let parent_solution = parent_solution.to_clvk(ctx)?;
 
-        let new_child_nft =
-            Nft::<NftMetadata>::parse_child(ctx, parent_nft.coin, parent_puzzle, parent_solution)?
-                .expect("child is not an NFT");
+        let new_child_nft = Nft::parse_child(ctx, parent_nft.coin, parent_puzzle, parent_solution)?
+            .expect("child is not an NFT");
 
         assert_eq!(new_child_nft, child_nft);
 
@@ -725,15 +664,21 @@ mod tests {
         let mut metadata = NftMetadata::default();
         metadata.data_uris.push("example.com".to_string());
 
+        let metadata = ctx.alloc_hashed(&metadata)?;
+
         let (mint_nft, nft) = IntermediateLauncher::new(did.coin.coin_id(), 0, 1)
             .create(ctx)?
             .mint_nft(
                 ctx,
-                NftMint::new(
+                &NftMint::new(
                     metadata,
                     alice.puzzle_hash,
                     300,
-                    Some(NftOwner::from_did_info(&did.info)),
+                    Some(TransferNft::new(
+                        Some(did.info.launcher_id),
+                        Vec::new(),
+                        Some(did.info.inner_puzzle_hash().into()),
+                    )),
                 ),
             )?;
         let _did = did.update(ctx, &alice_p2, mint_nft)?;
@@ -748,19 +693,46 @@ mod tests {
         let puzzle_reveal = sim
             .puzzle_reveal(parent_coin.coin_id())
             .expect("missing puzzle")
-            .to_klvm(&mut allocator)?;
+            .to_clvk(&mut allocator)?;
 
         let solution = sim
             .solution(parent_coin.coin_id())
             .expect("missing solution")
-            .to_klvm(&mut allocator)?;
+            .to_clvk(&mut allocator)?;
 
         let puzzle = Puzzle::parse(&allocator, puzzle_reveal);
 
-        let nft = Nft::<NftMetadata>::parse_child(&mut allocator, parent_coin, puzzle, solution)?
+        let nft = Nft::parse_child(&mut allocator, parent_coin, puzzle, solution)?
             .expect("could not parse nft");
 
         assert_eq!(nft, expected_nft);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_nft_info_launcher_id_mismatch() -> anyhow::Result<()> {
+        let ctx = &mut SpendContext::new();
+
+        let info = NftInfo::new(
+            Bytes32::new([1; 32]),
+            HashedPtr::NIL,
+            Bytes32::default(),
+            None,
+            Bytes32::default(),
+            300,
+            Bytes32::default(),
+        );
+        let mut layers = info.into_layers(HashedPtr::NIL);
+        layers.inner_puzzle.inner_puzzle.transfer_layer.launcher_id = Bytes32::new([2; 32]);
+
+        let puzzle = layers.construct_puzzle(ctx)?;
+        let puzzle = Puzzle::parse(ctx, puzzle);
+
+        assert!(matches!(
+            NftInfo::parse(ctx, puzzle),
+            Err(DriverError::InvalidSingletonStruct)
+        ));
 
         Ok(())
     }

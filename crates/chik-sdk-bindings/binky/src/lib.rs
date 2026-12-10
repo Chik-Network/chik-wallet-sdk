@@ -7,6 +7,10 @@ mod wasm_impls;
 #[cfg(feature = "pyo3")]
 mod pyo3_impls;
 
+#[cfg(feature = "uniffi")]
+mod uniffi_impls;
+
+use clvkr::error::EvalErr;
 #[cfg(feature = "napi")]
 pub use napi_impls::*;
 
@@ -16,13 +20,16 @@ pub use wasm_impls::*;
 #[cfg(feature = "pyo3")]
 pub use pyo3_impls::*;
 
-use std::string::FromUtf8Error;
+#[cfg(feature = "uniffi")]
+pub use uniffi_impls::*;
 
-use chik_sdk_driver::{DriverError, OfferError};
+use std::{net::AddrParseError, string::FromUtf8Error};
+
+use chik_protocol::{RejectCoinState, RejectPuzzleSolution, RejectPuzzleState};
+use chik_sdk_driver::DriverError;
 use chik_sdk_test::SimulatorError;
-use chik_sdk_utils::AddressError;
-use klvm_traits::{FromKlvmError, ToKlvmError};
-use klvmr::reduction::EvalErr;
+use chik_sdk_utils::Bech32Error;
+use clvk_traits::{FromClvkError, ToClvkError};
 
 use num_bigint::{BigInt, ParseBigIntError, TryFromBigIntError};
 use thiserror::Error;
@@ -36,14 +43,11 @@ pub enum Error {
     #[error("Wrong length, expected {expected} bytes, found {found}")]
     WrongLength { expected: usize, found: usize },
 
-    #[error("Bech32m encoding error: {0}")]
-    Bech32(#[from] bech32::Error),
-
     #[error("Bip39 error: {0}")]
     Bip39(#[from] bip39::Error),
 
-    #[error("Address error: {0}")]
-    Address(#[from] AddressError),
+    #[error("Bech32 error: {0}")]
+    Bech32(#[from] Bech32Error),
 
     #[error("Hex error: {0}")]
     Hex(#[from] hex::FromHexError),
@@ -57,8 +61,26 @@ pub enum Error {
     #[error("Driver error: {0}")]
     Driver(#[from] DriverError),
 
-    #[error("Offer error: {0}")]
-    Offer(#[from] OfferError),
+    #[cfg(any(feature = "napi", feature = "pyo3", feature = "uniffi"))]
+    #[error("Client error: {0}")]
+    Client(#[from] chik_sdk_client::ClientError),
+
+    #[cfg(any(feature = "napi", feature = "pyo3", feature = "uniffi"))]
+    #[error("Daemon error: {0}")]
+    Daemon(#[from] chik_sdk_daemon::DaemonError),
+
+    #[error("Reject coin state: {0:?}")]
+    RejectCoinState(RejectCoinState),
+
+    #[error("Reject puzzle state: {0:?}")]
+    RejectPuzzleState(RejectPuzzleState),
+
+    #[error("Reject puzzle solution: {0:?}")]
+    RejectPuzzleSolution(RejectPuzzleSolution),
+
+    #[cfg(any(feature = "napi", feature = "pyo3", feature = "uniffi"))]
+    #[error("SSL error: {0}")]
+    Ssl(#[from] chik_ssl::Error),
 
     #[error("Eval error: {0}")]
     Eval(#[from] EvalErr),
@@ -78,11 +100,17 @@ pub enum Error {
     #[error("Value is smaller than MIN_SAFE_INTEGER")]
     TooSmall,
 
+    #[error("Value {value} is out of range for {ty}")]
+    OutOfRange { value: f64, ty: &'static str },
+
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
     #[error("UTF-8 error: {0}")]
     Utf8(#[from] FromUtf8Error),
+
+    #[error("Address parse error: {0}")]
+    AddressParse(#[from] AddrParseError),
 
     #[error("Atom expected")]
     AtomExpected,
@@ -90,17 +118,24 @@ pub enum Error {
     #[error("Pair expected")]
     PairExpected,
 
-    #[error("To KLVM error: {0}")]
-    ToKlvm(#[from] ToKlvmError),
+    #[error("To CLVK error: {0}")]
+    ToClvk(#[from] ToClvkError),
 
-    #[error("From KLVM error: {0}")]
-    FromKlvm(#[from] FromKlvmError),
+    #[error("From CLVK error: {0}")]
+    FromClvk(#[from] FromClvkError),
 
     #[error("Missing parent inner puzzle hash")]
     MissingParentInnerPuzzleHash,
 
     #[error("Simulator error: {0}")]
     Simulator(#[from] SimulatorError),
+
+    #[cfg(any(feature = "napi", feature = "pyo3", feature = "uniffi"))]
+    #[error("Peer simulator error: {0}")]
+    PeerSimulator(#[from] chik_sdk_test::PeerSimulatorError),
+
+    #[error("Signer error: {0}")]
+    Signer(#[from] chik_sdk_signer::SignerError),
 
     #[error("BigInt parse error: {0}")]
     BigIntParse(#[from] ParseBigIntError),
@@ -119,6 +154,9 @@ pub enum Error {
 
     #[error("Streamable error: {0}")]
     Streamable(#[from] chik_traits::Error),
+
+    #[error("Coin selection error: {0}")]
+    CoinSelection(#[from] chik_sdk_utils::CoinSelectionError),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -149,13 +187,60 @@ macro_rules! impl_self {
 }
 
 impl_self!(bool);
+impl_self!(usize);
 impl_self!(u8);
 impl_self!(i8);
 impl_self!(u16);
 impl_self!(i16);
 impl_self!(u32);
 impl_self!(i32);
+impl_self!(u64);
+impl_self!(i64);
+impl_self!(u128);
+impl_self!(i128);
+impl_self!(f64);
 impl_self!(String);
+impl_self!(BigInt);
+
+/// JavaScript numbers are passed in as `f64` so that they can be range checked,
+/// rather than silently wrapping when converted to a smaller integer type.
+macro_rules! impl_checked_number {
+    ( $( $ty:ty ),* ) => { $(
+        impl<T, L> IntoRust<$ty, T, L> for f64 {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            fn into_rust(self, _context: &T) -> Result<$ty> {
+                if self.is_nan() {
+                    return Err(Error::NaN);
+                }
+
+                if self.is_infinite() {
+                    return Err(Error::Infinite);
+                }
+
+                if self.fract() != 0.0 {
+                    return Err(Error::Fractional);
+                }
+
+                if self < f64::from(<$ty>::MIN) || self > f64::from(<$ty>::MAX) {
+                    return Err(Error::OutOfRange {
+                        value: self,
+                        ty: stringify!($ty),
+                    });
+                }
+
+                Ok(self as $ty)
+            }
+        }
+
+        impl<T, L> FromRust<$ty, T, L> for f64 {
+            fn from_rust(value: $ty, _context: &T) -> Result<Self> {
+                Ok(f64::from(value))
+            }
+        }
+    )* };
+}
+
+impl_checked_number!(u8, i8, u16, i16, u32, i32);
 
 impl<R, B, C, L> IntoRust<Vec<R>, C, L> for Vec<B>
 where

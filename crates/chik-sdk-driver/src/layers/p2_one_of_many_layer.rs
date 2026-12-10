@@ -1,19 +1,25 @@
 use chik_protocol::Bytes32;
-use chik_sdk_types::puzzles::{P2OneOfManyArgs, P2OneOfManySolution, P2_ONE_OF_MANY_PUZZLE_HASH};
-use klvm_traits::FromKlvm;
-use klvm_utils::{CurriedProgram, ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use chik_puzzles::P2_1_OF_N_HASH;
+use chik_sdk_types::puzzles::{P2OneOfManyArgs, P2OneOfManySolution};
+use clvk_traits::FromClvk;
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, SpendContext};
 
-/// The p2 1 of n [`Layer`] allows for picking from several delegated puzzles at runtime without revealing up front.
+/// The p2 1 of n [`Layer`] allows for picking from several puzzles at runtime without revealing
+/// them up front.
+///
+/// The puzzles are the leaves of a merkle tree. To spend the coin, one of them is revealed along
+/// with a merkle proof that it's in the tree, and it's run with its solution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P2OneOfManyLayer {
-    /// The merkle root used to lookup the delegated puzzle as part of the solution.
+    /// The merkle root of the tree hashes of the puzzles that can be used to spend the coin.
     pub merkle_root: Bytes32,
 }
 
 impl P2OneOfManyLayer {
+    /// Creates a [`P2OneOfManyLayer`] from the merkle root of the puzzle hashes.
     pub fn new(merkle_root: Bytes32) -> Self {
         Self { merkle_root }
     }
@@ -27,11 +33,11 @@ impl Layer for P2OneOfManyLayer {
             return Ok(None);
         };
 
-        if puzzle.mod_hash != P2_ONE_OF_MANY_PUZZLE_HASH {
+        if puzzle.mod_hash != P2_1_OF_N_HASH.into() {
             return Ok(None);
         }
 
-        let args = P2OneOfManyArgs::from_klvm(allocator, puzzle.args)?;
+        let args = P2OneOfManyArgs::from_clvk(allocator, puzzle.args)?;
 
         Ok(Some(Self {
             merkle_root: args.merkle_root,
@@ -42,7 +48,7 @@ impl Layer for P2OneOfManyLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(P2OneOfManySolution::<NodePtr, NodePtr>::from_klvm(
+        Ok(P2OneOfManySolution::<NodePtr, NodePtr>::from_clvk(
             allocator, solution,
         )?)
     }
@@ -65,7 +71,7 @@ impl Layer for P2OneOfManyLayer {
 impl ToTreeHash for P2OneOfManyLayer {
     fn tree_hash(&self) -> TreeHash {
         CurriedProgram {
-            program: P2_ONE_OF_MANY_PUZZLE_HASH,
+            program: TreeHash::new(P2_1_OF_N_HASH),
             args: P2OneOfManyArgs::new(self.merkle_root),
         }
         .tree_hash()

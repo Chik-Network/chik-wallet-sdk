@@ -1,22 +1,22 @@
 use binky::Result;
 use chik_sdk_driver::Clawback;
-use klvm_utils::{ToTreeHash, TreeHash};
+use clvk_utils::{ToTreeHash, TreeHash};
 
-use crate::{Klvm, Program, Remark, Spend};
+use crate::{Clvk, Program, Remark, Spend};
 
 pub trait ClawbackExt: Sized {
-    fn get_remark_condition(&self, klvm: Klvm) -> Result<Remark>;
+    fn get_remark_condition(&self, clvk: Clvk) -> Result<Remark>;
     fn sender_spend(&self, spend: Spend) -> Result<Spend>;
     fn receiver_spend(&self, spend: Spend) -> Result<Spend>;
     fn puzzle_hash(&self) -> Result<TreeHash>;
 }
 
 impl ClawbackExt for Clawback {
-    fn get_remark_condition(&self, klvm: Klvm) -> Result<Remark> {
-        let mut ctx = klvm.0.lock().unwrap();
+    fn get_remark_condition(&self, clvk: Clvk) -> Result<Remark> {
+        let mut ctx = clvk.0.lock().unwrap();
         let ptr = self.get_remark_condition(&mut ctx)?.rest;
         Ok(Remark {
-            rest: Program(klvm.0.clone(), ptr),
+            rest: Program(clvk.0.clone(), ptr),
         })
     }
 
@@ -41,6 +41,6 @@ impl ClawbackExt for Clawback {
     }
 
     fn puzzle_hash(&self) -> Result<TreeHash> {
-        Ok(self.to_layer().tree_hash())
+        Ok(self.tree_hash())
     }
 }

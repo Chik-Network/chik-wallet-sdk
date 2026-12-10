@@ -9,10 +9,10 @@ pub use writer_layer::*;
 #[cfg(test)]
 mod tests {
     use chik_sdk_types::puzzles::DL_METADATA_UPDATER_PUZZLE;
+    use clvk_traits::{ToClvk, clvk_list};
+    use clvk_utils::tree_hash;
+    use clvkr::serde::node_from_bytes;
     use hex_literal::hex;
-    use klvm_traits::{klvm_list, ToKlvm};
-    use klvm_utils::tree_hash;
-    use klvmr::serde::node_from_bytes;
     use rstest::rstest;
 
     use crate::SpendContext;
@@ -28,7 +28,7 @@ mod tests {
         let mut ctx = SpendContext::new();
 
         let third_arg_ptr = node_from_bytes(&mut ctx, third_arg)?;
-        let solution_ptr = klvm_list![(), (), third_arg_ptr].to_klvm(&mut ctx)?;
+        let solution_ptr = clvk_list![(), (), third_arg_ptr].to_clvk(&mut ctx)?;
 
         let puzzle_ptr = node_from_bytes(&mut ctx, &DL_METADATA_UPDATER_PUZZLE)?;
         let output = ctx.run(puzzle_ptr, solution_ptr)?;

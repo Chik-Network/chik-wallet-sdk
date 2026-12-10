@@ -1,5 +1,5 @@
 use binky::Result;
-use chik_bls::{aggregate_verify, sign, verify, DerivableKey, PublicKey, SecretKey, Signature};
+use chik_bls::{DerivableKey, PublicKey, SecretKey, Signature, aggregate_verify, sign, verify};
 use chik_protocol::{Bytes, Bytes32, Bytes48, Bytes96};
 use chik_puzzle_types::DeriveSynthetic;
 

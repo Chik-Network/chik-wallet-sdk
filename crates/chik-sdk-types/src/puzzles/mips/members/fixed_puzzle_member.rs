@@ -1,19 +1,29 @@
 use std::borrow::Cow;
 
 use chik_protocol::Bytes32;
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{FIXED_PUZZLE_MEMBER, FIXED_PUZZLE_MEMBER_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS fixed puzzle member, which only approves one specific delegated
+/// puzzle hash.
+///
+/// It fails unless the delegated puzzle hash equals `fixed_puzzle_hash`, and outputs no
+/// conditions. It has no solution of its own.
+///
+/// Like all MIPS members, it receives the delegated puzzle hash as the first value of its solution
+/// from the layer above, followed by the member's own solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct FixedPuzzleMember {
+    /// The only delegated puzzle hash that this member approves.
     pub fixed_puzzle_hash: Bytes32,
 }
 
 impl FixedPuzzleMember {
+    /// Creates a new [`FixedPuzzleMember`] from the delegated puzzle hash it approves.
     pub fn new(fixed_puzzle_hash: Bytes32) -> Self {
         Self { fixed_puzzle_hash }
     }
@@ -25,13 +35,6 @@ impl Mod for FixedPuzzleMember {
     }
 
     fn mod_hash() -> TreeHash {
-        FIXED_PUZZLE_MEMBER_HASH
+        FIXED_PUZZLE_MEMBER_HASH.into()
     }
 }
-
-pub const FIXED_PUZZLE_MEMBER: [u8; 25] =
-    hex!("ff02ffff03ffff09ff02ff0580ff80ffff01ff088080ff0180");
-
-pub const FIXED_PUZZLE_MEMBER_HASH: TreeHash = TreeHash::new(hex!(
-    "34ede3eadc52ed750e405f2b9dea9891506547f651290bb606356d997c64f219"
-));

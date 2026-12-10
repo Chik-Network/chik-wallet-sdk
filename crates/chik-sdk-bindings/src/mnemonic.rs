@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use binky::Result;
 use chik_protocol::Bytes;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng, rngs::SysRng};
 use rand_chacha::ChaCha20Rng;
 
 #[derive(Clone)]
@@ -18,13 +18,14 @@ impl Mnemonic {
     }
 
     pub fn generate(use_24: bool) -> Result<Self> {
-        let mut rng = ChaCha20Rng::from_entropy();
+        let mut rng =
+            ChaCha20Rng::try_from_rng(&mut SysRng).expect("failed to seed rng from the OS");
 
         let mnemonic = if use_24 {
-            let entropy: [u8; 32] = rng.gen();
+            let entropy: [u8; 32] = rng.random();
             bip39::Mnemonic::from_entropy(&entropy)?
         } else {
-            let entropy: [u8; 16] = rng.gen();
+            let entropy: [u8; 16] = rng.random();
             bip39::Mnemonic::from_entropy(&entropy)?
         };
 

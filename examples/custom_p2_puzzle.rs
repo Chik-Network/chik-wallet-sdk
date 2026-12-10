@@ -1,13 +1,6 @@
-use chik_bls::PublicKey;
-use chik_protocol::{Coin, CoinSpend};
-use chik_puzzle_types::Memos;
-use chik_sdk_driver::{DriverError, Spend, SpendContext};
-use chik_sdk_test::Simulator;
-use chik_sdk_types::Conditions;
+use anyhow::Result;
+use chik_wallet_sdk::prelude::*;
 use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::{CurriedProgram, ToTreeHash, TreeHash};
-use klvmr::NodePtr;
 
 // We need to define the puzzle reveal.
 // This can be found in `../puzzles/custom_p2_puzzle.clsp.hex`.
@@ -27,8 +20,8 @@ pub const CUSTOM_P2_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
 ));
 
 // These are the curried arguments that the puzzle accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct CustomArgs {
     pub public_key: PublicKey,
 }
@@ -48,8 +41,8 @@ impl CustomArgs {
 }
 
 // And the solution is just a list of conditions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(list)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(list)]
 pub struct CustomSolution<T> {
     pub conditions: T,
 }
@@ -112,7 +105,7 @@ impl CustomSpend for Conditions {
     }
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> Result<()> {
     // Create the simulator server and connect the peer client.
     let mut sim = Simulator::new();
 

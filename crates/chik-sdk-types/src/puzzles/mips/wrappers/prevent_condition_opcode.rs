@@ -1,18 +1,36 @@
 use std::borrow::Cow;
 
-use hex_literal::hex;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::TreeHash;
+use chik_puzzles::{PREVENT_CONDITION_OPCODE, PREVENT_CONDITION_OPCODE_HASH};
+use clvk_traits::{FromClvk, ToClvk};
+use clvk_utils::TreeHash;
 
 use crate::Mod;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToKlvm, FromKlvm)]
-#[klvm(curry)]
+/// Curried arguments for the MIPS `prevent_condition_opcode` restriction, which fails if any of
+/// the conditions has the given opcode.
+///
+/// Like the other restrictions that take a list of conditions, it can be used as a member
+/// validator in [`RestrictionsArgs`](crate::puzzles::RestrictionsArgs) or as a delegated puzzle
+/// wrapper with [`AddDelegatedPuzzleWrapper`](crate::puzzles::AddDelegatedPuzzleWrapper).
+///
+/// ## Example
+///
+/// ```rust
+/// # use chik_sdk_types::{Mod, puzzles::PreventConditionOpcode};
+/// // Prevent coin announcements (opcode 60) and puzzle announcements (opcode 62).
+/// let coin = PreventConditionOpcode::new(60).curry_tree_hash();
+/// let puzzle = PreventConditionOpcode::new(62).curry_tree_hash();
+/// assert_ne!(coin, puzzle);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToClvk, FromClvk)]
+#[clvk(curry)]
 pub struct PreventConditionOpcode {
+    /// The condition opcode that isn't allowed.
     pub condition_opcode: u16,
 }
 
 impl PreventConditionOpcode {
+    /// Creates a new [`PreventConditionOpcode`] restriction for the given opcode.
     pub fn new(condition_opcode: u16) -> Self {
         Self { condition_opcode }
     }
@@ -20,24 +38,10 @@ impl PreventConditionOpcode {
 
 impl Mod for PreventConditionOpcode {
     fn mod_reveal() -> Cow<'static, [u8]> {
-        Cow::Borrowed(&PREVENT_CONDITION_OPCODE_PUZZLE)
+        Cow::Borrowed(&PREVENT_CONDITION_OPCODE)
     }
 
     fn mod_hash() -> TreeHash {
-        PREVENT_CONDITION_OPCODE_PUZZLE_HASH
+        PREVENT_CONDITION_OPCODE_HASH.into()
     }
 }
-
-pub const PREVENT_CONDITION_OPCODE_PUZZLE: [u8; 131] = hex!(
-    "
-    ff02ffff01ff02ffff03ffff02ff02ffff04ff02ffff04ff05ffff04ff0bff80
-    80808080ffff010bffff01ff088080ff0180ffff04ffff01ff02ffff03ff0bff
-    ff01ff02ffff03ffff09ff23ff0580ffff01ff0880ffff01ff02ff02ffff04ff
-    02ffff04ff05ffff04ff1bff808080808080ff0180ffff01ff010180ff0180ff
-    018080
-    "
-);
-
-pub const PREVENT_CONDITION_OPCODE_PUZZLE_HASH: TreeHash = TreeHash::new(hex!(
-    "046dfa794bb1df14d5dc891b23764a0e31f119546d2c56cdc8df0d31daaa555f"
-));

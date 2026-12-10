@@ -1,10 +1,10 @@
 use binky::Result;
 use chik_protocol::Bytes32;
 use chik_sdk_driver::ClawbackV2;
-use klvm_traits::ToKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
+use clvk_traits::ToClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
 
-use crate::{Klvm, Program, Spend};
+use crate::{Clvk, Program, Spend};
 
 pub trait ClawbackV2Ext: Sized {
     fn from_memo(
@@ -14,10 +14,10 @@ pub trait ClawbackV2Ext: Sized {
         hinted: bool,
         expected_puzzle_hash: Bytes32,
     ) -> Result<Option<Self>>;
-    fn memo(&self, klvm: Klvm) -> Result<Program>;
+    fn memo(&self, clvk: Clvk) -> Result<Program>;
     fn sender_spend(&self, spend: Spend) -> Result<Spend>;
     fn receiver_spend(&self, spend: Spend) -> Result<Spend>;
-    fn push_through_spend(&self, klvm: Klvm) -> Result<Spend>;
+    fn push_through_spend(&self, clvk: Clvk) -> Result<Spend>;
     fn puzzle_hash(&self) -> Result<TreeHash>;
 }
 
@@ -40,10 +40,10 @@ impl ClawbackV2Ext for ClawbackV2 {
         ))
     }
 
-    fn memo(&self, klvm: Klvm) -> Result<Program> {
-        let mut ctx = klvm.0.lock().unwrap();
-        let ptr = self.memo().to_klvm(&mut **ctx)?;
-        Ok(Program(klvm.0.clone(), ptr))
+    fn memo(&self, clvk: Clvk) -> Result<Program> {
+        let mut ctx = clvk.0.lock().unwrap();
+        let ptr = self.memo().to_clvk(&mut **ctx)?;
+        Ok(Program(clvk.0.clone(), ptr))
     }
 
     fn sender_spend(&self, spend: Spend) -> Result<Spend> {
@@ -66,12 +66,12 @@ impl ClawbackV2Ext for ClawbackV2 {
         })
     }
 
-    fn push_through_spend(&self, klvm: Klvm) -> Result<Spend> {
-        let mut ctx = klvm.0.lock().unwrap();
+    fn push_through_spend(&self, clvk: Clvk) -> Result<Spend> {
+        let mut ctx = clvk.0.lock().unwrap();
         let spend = self.push_through_spend(&mut ctx)?;
         Ok(Spend {
-            puzzle: Program(klvm.0.clone(), spend.puzzle),
-            solution: Program(klvm.0.clone(), spend.solution),
+            puzzle: Program(clvk.0.clone(), spend.puzzle),
+            solution: Program(clvk.0.clone(), spend.solution),
         })
     }
 

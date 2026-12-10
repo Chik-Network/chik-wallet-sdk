@@ -1,26 +1,27 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::{EveProof, Proof};
 use chik_sdk_types::Conditions;
-use klvm_traits::{FromKlvm, ToKlvm};
-use klvm_utils::ToTreeHash;
-use klvmr::Allocator;
+use clvk_utils::ToTreeHash;
 
-use crate::{DriverError, Launcher, SpendContext, SpendWithConditions};
+use crate::{DriverError, HashedPtr, Launcher, SingletonInfo, SpendContext, SpendWithConditions};
 
 use super::{Did, DidInfo};
 
 impl Launcher {
-    pub fn create_eve_did<M>(
+    /// Spends this launcher to create an eve [`Did`] with the given p2 puzzle hash, recovery
+    /// settings, and metadata.
+    ///
+    /// Returns the conditions the launcher's parent must output, and the eve [`Did`], which has an
+    /// [`EveProof`]. The eve DID is not spent, so wallets won't be able to parse its metadata from
+    /// the launcher spend until it's spent again. [`Launcher::create_did`] does this for you.
+    pub fn create_eve_did(
         self,
         ctx: &mut SpendContext,
         p2_puzzle_hash: Bytes32,
         recovery_list_hash: Option<Bytes32>,
         num_verifications_required: u64,
-        metadata: M,
-    ) -> Result<(Conditions, Did<M>), DriverError>
-    where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash,
-    {
+        metadata: HashedPtr,
+    ) -> Result<(Conditions, Did), DriverError> {
         let launcher_coin = self.coin();
 
         let did_info = DidInfo::new(
@@ -42,18 +43,21 @@ impl Launcher {
         Ok((launch_singleton, Did::new(eve_coin, proof, did_info)))
     }
 
-    pub fn create_did<M, I>(
+    /// Creates a [`Did`] owned by `inner` and immediately spends the eve DID with an update spend.
+    ///
+    /// The extra update spend recreates the DID with the same metadata so that wallets can parse
+    /// it from its parent. Returns the conditions the launcher's parent must output, and the
+    /// resulting (non-eve) [`Did`].
+    pub fn create_did<I>(
         self,
         ctx: &mut SpendContext,
         recovery_list_hash: Option<Bytes32>,
         num_verifications_required: u64,
-        metadata: M,
+        metadata: HashedPtr,
         inner: &I,
-    ) -> Result<(Conditions, Did<M>), DriverError>
+    ) -> Result<(Conditions, Did), DriverError>
     where
-        M: ToKlvm<Allocator> + FromKlvm<Allocator> + ToTreeHash + Clone,
         I: SpendWithConditions + ToTreeHash,
-        Self: Sized,
     {
         let (create_eve, eve) = self.create_eve_did(
             ctx,
@@ -68,15 +72,17 @@ impl Launcher {
         Ok((create_eve, did))
     }
 
+    /// Creates a [`Did`] owned by `inner` with no recovery list, one required verification,
+    /// and nil metadata. See [`Launcher::create_did`].
     pub fn create_simple_did<I>(
         self,
         ctx: &mut SpendContext,
         inner: &I,
-    ) -> Result<(Conditions, Did<()>), DriverError>
+    ) -> Result<(Conditions, Did), DriverError>
     where
         I: SpendWithConditions + ToTreeHash,
         Self: Sized,
     {
-        self.create_did(ctx, None, 1, (), inner)
+        self.create_did(ctx, None, 1, HashedPtr::NIL, inner)
     }
 }

@@ -1,0 +1,20 @@
+[package]
+name = "chik-sdk-cli"
+version = "0.39.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Command line tools powered by the Chik Wallet SDK."
+authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
+homepage = "https://github.com/xch-dev/chik-wallet-sdk"
+repository = "https://github.com/xch-dev/chik-wallet-sdk"
+readme = { workspace = true }
+keywords = { workspace = true }
+categories = { workspace = true }
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+chik-wallet-sdk = { workspace = true }

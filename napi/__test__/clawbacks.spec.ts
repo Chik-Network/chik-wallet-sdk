@@ -3,7 +3,7 @@ import test from "ava";
 import {
   BlsPair,
   ClawbackV2,
-  Klvm,
+  Clvk,
   Coin,
   Simulator,
   standardPuzzleHash,
@@ -11,7 +11,7 @@ import {
 
 test("test clawback v2 (sender spend)", (t) => {
   const sim = new Simulator();
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const alice = sim.bls(1n);
   const bob = BlsPair.fromSeed(42n);
@@ -22,41 +22,41 @@ test("test clawback v2 (sender spend)", (t) => {
     bobPuzzleHash,
     5n,
     1n,
-    false
+    false,
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     alice.coin,
     alice.pk,
-    klvm.delegatedSpend([
-      klvm.createCoin(
+    clvk.delegatedSpend([
+      clvk.createCoin(
         clawback.puzzleHash(),
         1n,
-        klvm.alloc([clawback.memo(klvm)])
+        clvk.alloc([clawback.memo(clvk)]),
       ),
-    ])
+    ]),
   );
 
   const clawbackCoin = new Coin(alice.coin.coinId(), clawback.puzzleHash(), 1n);
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
 
   const clawbackSpend = clawback.senderSpend(
-    klvm.standardSpend(
+    clvk.standardSpend(
       alice.pk,
-      klvm.delegatedSpend([klvm.createCoin(alice.puzzleHash, 1n)])
-    )
+      clvk.delegatedSpend([clvk.createCoin(alice.puzzleHash, 1n)]),
+    ),
   );
-  klvm.spendCoin(clawbackCoin, clawbackSpend);
+  clvk.spendCoin(clawbackCoin, clawbackSpend);
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
 
   t.true(true);
 });
 
 test("test clawback v2 (receiver spend)", (t) => {
   const sim = new Simulator();
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const alice = sim.bls(1n);
   const bob = BlsPair.fromSeed(42n);
@@ -67,42 +67,42 @@ test("test clawback v2 (receiver spend)", (t) => {
     bobPuzzleHash,
     5n,
     1n,
-    false
+    false,
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     alice.coin,
     alice.pk,
-    klvm.delegatedSpend([
-      klvm.createCoin(
+    clvk.delegatedSpend([
+      clvk.createCoin(
         clawback.puzzleHash(),
         1n,
-        klvm.alloc([clawback.memo(klvm)])
+        clvk.alloc([clawback.memo(clvk)]),
       ),
-    ])
+    ]),
   );
 
   const clawbackCoin = new Coin(alice.coin.coinId(), clawback.puzzleHash(), 1n);
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
   sim.passTime(10n);
 
   const clawbackSpend = clawback.receiverSpend(
-    klvm.standardSpend(
+    clvk.standardSpend(
       bob.pk,
-      klvm.delegatedSpend([klvm.createCoin(bobPuzzleHash, 1n)])
-    )
+      clvk.delegatedSpend([clvk.createCoin(bobPuzzleHash, 1n)]),
+    ),
   );
-  klvm.spendCoin(clawbackCoin, clawbackSpend);
+  clvk.spendCoin(clawbackCoin, clawbackSpend);
 
-  sim.spendCoins(klvm.coinSpends(), [bob.sk]);
+  sim.spendCoins(clvk.coinSpends(), [bob.sk]);
 
   t.true(true);
 });
 
 test("test clawback v2 (push through)", (t) => {
   const sim = new Simulator();
-  const klvm = new Klvm();
+  const clvk = new Clvk();
 
   const alice = sim.bls(1n);
   const bob = BlsPair.fromSeed(42n);
@@ -113,30 +113,30 @@ test("test clawback v2 (push through)", (t) => {
     bobPuzzleHash,
     5n,
     1n,
-    false
+    false,
   );
 
-  klvm.spendStandardCoin(
+  clvk.spendStandardCoin(
     alice.coin,
     alice.pk,
-    klvm.delegatedSpend([
-      klvm.createCoin(
+    clvk.delegatedSpend([
+      clvk.createCoin(
         clawback.puzzleHash(),
         1n,
-        klvm.alloc([clawback.memo(klvm)])
+        clvk.alloc([clawback.memo(clvk)]),
       ),
-    ])
+    ]),
   );
 
   const clawbackCoin = new Coin(alice.coin.coinId(), clawback.puzzleHash(), 1n);
 
-  sim.spendCoins(klvm.coinSpends(), [alice.sk]);
+  sim.spendCoins(clvk.coinSpends(), [alice.sk]);
   sim.passTime(10n);
 
-  const clawbackSpend = clawback.pushThroughSpend(klvm);
-  klvm.spendCoin(clawbackCoin, clawbackSpend);
+  const clawbackSpend = clawback.pushThroughSpend(clvk);
+  clvk.spendCoin(clawbackCoin, clawbackSpend);
 
-  sim.spendCoins(klvm.coinSpends(), []);
+  sim.spendCoins(clvk.coinSpends(), []);
 
   t.true(true);
 });

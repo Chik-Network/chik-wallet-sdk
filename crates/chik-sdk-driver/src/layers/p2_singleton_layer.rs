@@ -1,24 +1,32 @@
 use chik_protocol::{Bytes32, Coin};
-use chik_puzzles::{SINGLETON_LAUNCHER_HASH, SINGLETON_TOP_LAYER_V1_1_HASH};
-use chik_sdk_types::puzzles::{P2SingletonArgs, P2SingletonSolution, P2_SINGLETON_PUZZLE_HASH};
-use klvm_traits::FromKlvm;
-use klvm_utils::{ToTreeHash, TreeHash};
-use klvmr::{Allocator, NodePtr};
+use chik_puzzles::{P2_SINGLETON_HASH, SINGLETON_LAUNCHER_HASH, SINGLETON_TOP_LAYER_V1_1_HASH};
+use chik_sdk_types::puzzles::{P2SingletonArgs, P2SingletonSolution};
+use clvk_traits::FromClvk;
+use clvk_utils::{ToTreeHash, TreeHash};
+use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Layer, Puzzle, Spend, SpendContext};
 
 /// The p2 singleton [`Layer`] allows for requiring that a
 /// singleton be spent alongside this coin to authorize it.
+///
+/// The coin asserts a puzzle announcement of its coin id from the singleton, asserts its own coin
+/// id, and creates a coin announcement of `$`. It doesn't create any coins, so the singleton's
+/// spend is responsible for creating the coins that the value goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct P2SingletonLayer {
+    /// The launcher id of the singleton that authorizes the spend.
     pub launcher_id: Bytes32,
 }
 
 impl P2SingletonLayer {
+    /// Creates a [`P2SingletonLayer`] for the singleton with the launcher id.
     pub fn new(launcher_id: Bytes32) -> Self {
         Self { launcher_id }
     }
 
+    /// Creates a [`Spend`] of the coin with the given id, which requires the singleton with the
+    /// given inner puzzle hash to announce the coin id in the same transaction.
     pub fn spend(
         &self,
         ctx: &mut SpendContext,
@@ -36,6 +44,7 @@ impl P2SingletonLayer {
         Ok(Spend { puzzle, solution })
     }
 
+    /// Spends the coin like [`P2SingletonLayer::spend`], and adds the coin spend to the context.
     pub fn spend_coin(
         &self,
         ctx: &mut SpendContext,
@@ -63,11 +72,11 @@ impl Layer for P2SingletonLayer {
             return Ok(None);
         };
 
-        if puzzle.mod_hash != P2_SINGLETON_PUZZLE_HASH {
+        if puzzle.mod_hash != P2_SINGLETON_HASH.into() {
             return Ok(None);
         }
 
-        let args = P2SingletonArgs::from_klvm(allocator, puzzle.args)?;
+        let args = P2SingletonArgs::from_clvk(allocator, puzzle.args)?;
 
         if args.singleton_mod_hash != SINGLETON_TOP_LAYER_V1_1_HASH.into()
             || args.launcher_puzzle_hash != SINGLETON_LAUNCHER_HASH.into()
@@ -84,7 +93,7 @@ impl Layer for P2SingletonLayer {
         allocator: &Allocator,
         solution: NodePtr,
     ) -> Result<Self::Solution, DriverError> {
-        Ok(P2SingletonSolution::from_klvm(allocator, solution)?)
+        Ok(P2SingletonSolution::from_clvk(allocator, solution)?)
     }
 
     fn construct_puzzle(&self, ctx: &mut SpendContext) -> Result<NodePtr, DriverError> {
@@ -109,7 +118,7 @@ impl ToTreeHash for P2SingletonLayer {
 #[cfg(test)]
 mod tests {
     use chik_protocol::Coin;
-    use chik_puzzle_types::{singleton::SingletonSolution, EveProof, Proof};
+    use chik_puzzle_types::{EveProof, Proof, singleton::SingletonSolution};
     use chik_sdk_test::Simulator;
     use chik_sdk_types::Conditions;
 

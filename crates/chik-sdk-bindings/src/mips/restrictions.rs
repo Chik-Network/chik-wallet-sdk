@@ -1,14 +1,15 @@
 use binky::Result;
 use chik_protocol::Bytes32;
+use chik_puzzles::PREVENT_MULTIPLE_CREATE_COINS_HASH;
 use chik_sdk_driver as sdk;
 use chik_sdk_types::{
-    puzzles::{
-        Force1of2RestrictedVariable, PreventConditionOpcode, Timelock,
-        PREVENT_MULTIPLE_CREATE_COINS_PUZZLE_HASH,
-    },
     Mod,
+    puzzles::{
+        FORCE_SINGLETON_RECREATION_HASH, Force1of2RestrictedVariable, PreventConditionOpcode,
+        Timelock,
+    },
 };
-use klvm_utils::TreeHash;
+use clvk_utils::TreeHash;
 
 #[derive(Clone)]
 pub struct Restriction {
@@ -81,7 +82,14 @@ pub fn prevent_condition_opcode_restriction(condition_opcode: u16) -> Result<Res
 pub fn prevent_multiple_create_coins_restriction() -> Result<Restriction> {
     Ok(Restriction {
         kind: RestrictionKind::DelegatedPuzzleWrapper,
-        puzzle_hash: PREVENT_MULTIPLE_CREATE_COINS_PUZZLE_HASH,
+        puzzle_hash: PREVENT_MULTIPLE_CREATE_COINS_HASH.into(),
+    })
+}
+
+pub fn force_singleton_recreation_restriction() -> Result<Restriction> {
+    Ok(Restriction {
+        kind: RestrictionKind::DelegatedPuzzleWrapper,
+        puzzle_hash: FORCE_SINGLETON_RECREATION_HASH.into(),
     })
 }
 
