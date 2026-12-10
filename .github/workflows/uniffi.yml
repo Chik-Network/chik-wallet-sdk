@@ -290,7 +290,9 @@ jobs:
   # job. Go and .NET use the same library build, and C++ reuses its compiled dependencies.
   macos:
     name: macOS
-    runs-on: macos-latest
+    # Pinned rather than `macos-latest`, which currently resolves to the macOS 26 image while that
+    # pool is still being rolled out, leaving jobs queued for a long time. Revisit once it settles.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
 

@@ -190,7 +190,9 @@ jobs:
   # The organization can only run a few macOS jobs at once, so both wheels are built in one job.
   # The x86_64 wheels can't be tested on the arm64 runners, so pull requests skip them.
   macos:
-    runs-on: macos-latest
+    # Pinned rather than `macos-latest`, which currently resolves to the macOS 26 image while that
+    # pool is still being rolled out, leaving jobs queued for a long time. Revisit once it settles.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
