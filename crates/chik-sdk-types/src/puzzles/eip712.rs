@@ -37,8 +37,7 @@ pub fn eip712_prefix_and_domain_separator(
 pub fn eip712_type_hash() -> Bytes32 {
     Bytes32::new(
         // The type signature is part of the CHIP-0037 wire format and is hashed verbatim.
-        Keccak256::digest(b"ChiaCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)")
-            .into(),
+        Keccak256::digest(b"ChiaCoinSpend(bytes32 coin_id,bytes32 delegated_puzzle_hash)").into(),
     )
 }
 
