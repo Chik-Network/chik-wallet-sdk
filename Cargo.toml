@@ -138,7 +138,7 @@ clvk-utils = "0.54.0"
 chik-sha2 = "0.54.0"
 chik_streamable_macro = "0.54.0"
 chik-serde = "0.54.0"
-chik-puzzles = { version = "0.20.5", path = "../chik_puzzles" }
+chik-puzzles = "0.20.5"
 clvkr = "0.22.0"
 thiserror = "2.0.17"
 hex = "0.4.3"
