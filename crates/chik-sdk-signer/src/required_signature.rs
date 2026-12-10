@@ -538,6 +538,8 @@ mod tests {
             };
         }
 
+        // The additional data below is derived from Chik's `agg_sig_me`, as
+        // sha256(agg_sig_me || opcode), so it changes with the network.
         let cases = vec![
             (
                 condition!(Me),
@@ -549,14 +551,14 @@ mod tests {
                 condition!(Parent),
                 "0101010101010101010101010101010101010101010101010101010101010101".to_string(),
                 Some(
-                    "baf5d69c647c91966170302d18521b0a85663433d161e72c826ed08677b53a74".to_string(),
+                    "b40b4987855d2e1f58dfebd7c051a7b26dbc3271b4d2c373dfe269405d3acb28".to_string(),
                 ),
             ),
             (
                 condition!(Puzzle),
                 "0202020202020202020202020202020202020202020202020202020202020202".to_string(),
                 Some(
-                    "284fa2ef486c7a41cc29fc99c9d08376161e93dd37817edb8219f42dca7592c4".to_string(),
+                    "e5292be0bccf780890ac29dba649ddf0eb51d1e6abcf176420d52edbed93a63a".to_string(),
                 ),
             ),
             (
@@ -565,28 +567,28 @@ mod tests {
 0202020202020202020202020202020202020202020202020202020202020202"
                     .to_string(),
                 Some(
-                    "2ebfdae17b29d83bae476a25ea06f0c4bd57298faddbbc3ec5ad29b9b86ce5df".to_string(),
+                    "cf0f5f05a4cfb22ad7af51aa0de936af79375d41a62a89ef417290cc44a6a781".to_string(),
                 ),
             ),
             (
                 condition!(Amount),
                 "03".to_string(),
                 Some(
-                    "cda186a9cd030f7a130fae45005e81cae7a90e0fa205b75f6aebc0d598e0348e".to_string(),
+                    "0c7bfa4d7810561c3a63f0b9a101318572f8387c868379506fe447fff21ec5ce".to_string(),
                 ),
             ),
             (
                 condition!(PuzzleAmount),
                 "020202020202020202020202020202020202020202020202020202020202020203".to_string(),
                 Some(
-                    "0f7d90dff0613e6901e24dae59f1e690f18b8f5fbdcf1bb192ac9deaf7de22ad".to_string(),
+                    "723223694461c96764541c6a435768ad956f5e9313bac800dab46dc24b300ac7".to_string(),
                 ),
             ),
             (
                 condition!(ParentAmount),
                 "010101010101010101010101010101010101010101010101010101010101010103".to_string(),
                 Some(
-                    "585796bd90bb553c0430b87027ffee08d88aba0162c6e1abbbcc6b583f2ae7f9".to_string(),
+                    "e5d5ae41ef3027e34fe5ca74e9a5a409d95157d60eb806e0954189a5d791ee03".to_string(),
                 ),
             ),
         ];
