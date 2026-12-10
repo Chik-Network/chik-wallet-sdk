@@ -202,7 +202,9 @@ mod tests {
 
     #[test]
     fn test_domain_separator_mainnet_fixture() {
-        // Mainnet genesis challenge per chik-blockchain/initial-config.yaml.
+        // A known-answer vector from the published CHIP-0037 tooling, keyed by the genesis
+        // challenge it was recorded for. It checks the schema, not this chain's constants; see
+        // `test_domain_separator_is_deterministic` for the network-specific behaviour.
         let mainnet_genesis = Bytes32::new(hex!(
             "ccd5bb71183532bff220ba46c268991a3ff07eb358e8255a65c30a2dce0e5fbb"
         ));
