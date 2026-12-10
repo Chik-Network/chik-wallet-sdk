@@ -1,0 +1,13 @@
+[package]
+name = "clvmr"
+version = "0.22.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Compatibility shim that exposes the Chik VM under the upstream crate name."
+
+[lib]
+name = "clvmr"
+path = "src/lib.rs"
+
+[dependencies]
+clvkr = "0.22.0"

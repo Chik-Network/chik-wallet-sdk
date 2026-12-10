@@ -208,18 +208,7 @@ strip = "symbols"
 inherits = "release"
 strip = "debuginfo"
 
-# The Rue compiler frontend hard-codes the upstream `clvm`/`clvmr` and `chia` crate names. The
-# vendored copies under `vendor/` are identical apart from speaking `clvk`/`clvkr`/`chik`, so the
-# Rue debug dialect and allocators line up with the rest of the graph.
+# Third-party crates such as the Rue frontend declare `clvmr`, while this graph uses `clvkr`.
+# The shim re-exports `clvkr` under that name, so one VM implementation is shared instead of two.
 [patch.crates-io]
-rue-ast = { path = "vendor/rue-ast" }
-rue-clvm = { path = "vendor/rue-clvm" }
-rue-compiler = { path = "vendor/rue-compiler" }
-rue-diagnostic = { path = "vendor/rue-diagnostic" }
-rue-hir = { path = "vendor/rue-hir" }
-rue-lexer = { path = "vendor/rue-lexer" }
-rue-lint = { path = "vendor/rue-lint" }
-rue-lir = { path = "vendor/rue-lir" }
-rue-options = { path = "vendor/rue-options" }
-rue-parser = { path = "vendor/rue-parser" }
-rue-types = { path = "vendor/rue-types" }
+clvmr = { path = "vendor/clvmr-shim" }
