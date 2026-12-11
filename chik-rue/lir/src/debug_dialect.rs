@@ -18,8 +18,8 @@ pub const CLVK_FLAGS: ClvkFlags = MEMPOOL_MODE
     .union(ClvkFlags::ENABLE_KECCAK_OPS_OUTSIDE_GUARD)
     .difference(ClvkFlags::DISABLE_OP);
 
-/// The cost charged for each byte of a serialized program. This is `cost_per_byte` in Chia's
-/// mainnet consensus constants, which aren't available from `clvkr` itself.
+/// The cost charged for each byte of a serialized program. This is `cost_per_byte` in the
+/// network's consensus constants, which aren't available from `clvkr` itself.
 pub const COST_PER_BYTE: u64 = 12_000;
 
 #[derive(Debug, Clone)]
