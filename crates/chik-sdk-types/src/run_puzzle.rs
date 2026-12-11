@@ -1,8 +1,8 @@
+use chik_rue_lir::DebugDialect;
 use clvkr::{
     Allocator, ChikDialect, ClvkFlags, MEMPOOL_MODE, NodePtr, error::EvalErr, reduction::Reduction,
     run_program,
 };
-use rue_lir::DebugDialect;
 
 use crate::MAINNET_CONSTANTS;
 

@@ -27,7 +27,7 @@ thiserror = { workspace = true }
 chik-sdk-types = { workspace = true }
 k256 = { workspace = true }
 tracing = { workspace = true }
-rue-lir = { workspace = true }
+chik-rue-lir = { workspace = true }
 
 [dev-dependencies]
 chik-puzzle-types = { workspace = true }

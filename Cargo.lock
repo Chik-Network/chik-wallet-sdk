@@ -689,6 +689,108 @@ dependencies = [
 ]
 
 [[package]]
+name = "chik-rue-clvk"
+version = "0.12.0"
+dependencies = [
+ "clvkr",
+ "hex",
+ "num-bigint",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "chik-rue-compiler"
+version = "0.12.0"
+dependencies = [
+ "chik-rue-hir",
+ "chik-rue-lint",
+ "chik-rue-lir",
+ "chik-rue-types",
+ "clvkr",
+ "expect-test",
+ "hex",
+ "id-arena",
+ "include_dir",
+ "indexmap",
+ "log",
+ "num-bigint",
+ "num-traits",
+ "rowan",
+ "rue-ast",
+ "rue-diagnostic",
+ "rue-lexer",
+ "rue-options",
+ "rue-parser",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "chik-rue-hir"
+version = "0.12.0"
+dependencies = [
+ "chik-rue-lir",
+ "chik-rue-types",
+ "derive_more",
+ "expect-test",
+ "hex",
+ "id-arena",
+ "indexmap",
+ "log",
+ "num-bigint",
+ "rue-diagnostic",
+ "rue-options",
+]
+
+[[package]]
+name = "chik-rue-lint"
+version = "0.12.0"
+dependencies = [
+ "chik-rue-hir",
+ "chik-rue-types",
+ "num-bigint",
+ "rowan",
+ "rue-ast",
+ "rue-diagnostic",
+ "rue-lexer",
+ "rue-parser",
+]
+
+[[package]]
+name = "chik-rue-lir"
+version = "0.12.0"
+dependencies = [
+ "chik-rue-clvk",
+ "clvk-traits",
+ "clvkr",
+ "colored",
+ "expect-test",
+ "id-arena",
+ "num-bigint",
+ "num-integer",
+ "sha2 0.10.9",
+ "sha3 0.10.9",
+ "stacker",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "chik-rue-types"
+version = "0.12.0"
+dependencies = [
+ "clvkr",
+ "derive_more",
+ "hex",
+ "id-arena",
+ "indexmap",
+ "log",
+ "rstest",
+ "rue-diagnostic",
+ "rustc-hash 2.1.4",
+ "stacker",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "chik-sdk-bindings"
 version = "0.39.0"
 dependencies = [
@@ -838,6 +940,7 @@ dependencies = [
  "chik-consensus",
  "chik-protocol",
  "chik-puzzle-types",
+ "chik-rue-lir",
  "chik-sdk-types",
  "chik-secp",
  "chik-sha2 0.54.0",
@@ -849,7 +952,6 @@ dependencies = [
  "k256",
  "rand",
  "rand_chacha",
- "rue-lir",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -905,6 +1007,8 @@ dependencies = [
  "chik-protocol",
  "chik-puzzle-types",
  "chik-puzzles",
+ "chik-rue-compiler",
+ "chik-rue-lir",
  "chik-sdk-derive",
  "chik-secp",
  "chik-sha2 0.54.0",
@@ -917,8 +1021,6 @@ dependencies = [
  "rand",
  "rand_chacha",
  "rstest",
- "rue-compiler",
- "rue-lir",
  "rue-options",
  "serde",
  "sha3 0.12.0",
@@ -1266,24 +1368,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "clvm-traits"
-version = "0.54.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8a376bd9cf2a39a57fd6631d2fdee0a05dd3900d3a123a74f5ded4745ef90489"
-dependencies = [
- "clvmr",
- "num-bigint",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "clvmr"
-version = "0.22.0"
-dependencies = [
- "clvkr",
-]
-
-[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1623,6 +1707,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dissimilar"
+version = "1.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aeda16ab4059c5fd2a83f2b9c9e9c981327b18aa8e3b313f7e6563799d4f093e"
+
+[[package]]
 name = "do-notation"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1710,6 +1800,16 @@ checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "expect-test"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63af43ff4431e848fb47472a920f14fa71c24de13255a5692e93d4e90302acb0"
+dependencies = [
+ "dissimilar",
+ "once_cell",
 ]
 
 [[package]]
@@ -3578,45 +3678,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rue-clvm"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "675df84a4522dfe29dbfec6490fe574bd603a83506da5c398e36844959be0135"
-dependencies = [
- "clvmr",
- "hex",
- "num-bigint",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "rue-compiler"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a39046e8cb616faf24de07c27e6cf80d79d57b7125154d877984d547b3043024"
-dependencies = [
- "clvmr",
- "hex",
- "id-arena",
- "include_dir",
- "indexmap",
- "log",
- "num-bigint",
- "num-traits",
- "rowan",
- "rue-ast",
- "rue-diagnostic",
- "rue-hir",
- "rue-lexer",
- "rue-lint",
- "rue-lir",
- "rue-options",
- "rue-parser",
- "rue-types",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "rue-diagnostic"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3627,63 +3688,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "rue-hir"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b98e696e60240c3f9543b8a38c92c4422e5f5368adcded6160106697eed1bf9"
-dependencies = [
- "derive_more",
- "hex",
- "id-arena",
- "indexmap",
- "log",
- "num-bigint",
- "rue-diagnostic",
- "rue-lir",
- "rue-options",
- "rue-types",
-]
-
-[[package]]
 name = "rue-lexer"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "190ec193fa4b124d053d94cdc99ad5c02c28c45c5a825176d564dd5d0c4c9d84"
-
-[[package]]
-name = "rue-lint"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3583db525b3687765098f190d17d211eee9a33f88832184e14f3ab12119e1d95"
-dependencies = [
- "num-bigint",
- "rowan",
- "rue-ast",
- "rue-diagnostic",
- "rue-hir",
- "rue-lexer",
- "rue-parser",
- "rue-types",
-]
-
-[[package]]
-name = "rue-lir"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e9b75e201d6382fbb350f776518976feb9bfe7250d422edfe42a7714e4f1725c"
-dependencies = [
- "clvm-traits",
- "clvmr",
- "colored",
- "id-arena",
- "num-bigint",
- "num-integer",
- "rue-clvm",
- "sha2 0.10.9",
- "sha3 0.10.9",
- "stacker",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "rue-options"
@@ -3710,25 +3718,6 @@ dependencies = [
  "rowan",
  "rue-diagnostic",
  "rue-lexer",
-]
-
-[[package]]
-name = "rue-types"
-version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9be5567219a6123746360aff90c4c26d0d59af06d9ea947618659cd4f0810ec2"
-dependencies = [
- "clvmr",
- "derive_more",
- "hex",
- "id-arena",
- "indexmap",
- "log",
- "rstest",
- "rue-diagnostic",
- "rustc-hash 2.1.4",
- "stacker",
- "thiserror 2.0.21",
 ]
 
 [[package]]

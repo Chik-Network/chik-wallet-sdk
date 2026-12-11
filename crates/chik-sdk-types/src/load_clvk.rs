@@ -1,5 +1,6 @@
 use std::{collections::HashMap, fs, io, path::Path, rc::Rc};
 
+use chik_rue_compiler::{Compiler, FileTree, normalize_path};
 use chiklisp::{
     classic::clvk_tools::clvkc::compile_clvk_text,
     compiler::{compiler::DefaultCompilerOpts, comptypes::CompilerOpts},
@@ -7,7 +8,6 @@ use chiklisp::{
 use clvk_traits::ToClvkError;
 use clvk_utils::{TreeHash, tree_hash};
 use clvkr::{Allocator, error::EvalErr, serde::node_to_bytes};
-use rue_compiler::{Compiler, FileTree, normalize_path};
 use rue_options::find_project;
 use thiserror::Error;
 
@@ -53,7 +53,7 @@ pub enum LoadClvkError {
 
     /// The Rue compiler failed.
     #[error("Rue error: {0}")]
-    Rue(#[from] rue_compiler::Error),
+    Rue(#[from] chik_rue_compiler::Error),
 }
 
 /// A compiled CLVK program, as returned by [`compile_chiklisp`](fn@compile_chiklisp) and

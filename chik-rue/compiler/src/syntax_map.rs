@@ -1,0 +1,80 @@
+use std::collections::HashSet;
+
+use chik_rue_hir::{ScopeId, SymbolId};
+use chik_rue_types::TypeId;
+use rowan::TextRange;
+use rue_diagnostic::SourceKind;
+
+#[derive(Debug, Default, Clone)]
+pub struct SyntaxMap {
+    items: Vec<SyntaxItem>,
+}
+
+impl SyntaxMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add_item(&mut self, item: SyntaxItem) {
+        self.items.push(item);
+    }
+
+    pub fn items(&self) -> impl Iterator<Item = &SyntaxItem> {
+        self.items.iter()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SyntaxItem {
+    pub kind: SyntaxItemKind,
+    pub span: TextRange,
+    pub source_kind: SourceKind,
+}
+
+impl SyntaxItem {
+    pub fn new(kind: SyntaxItemKind, span: TextRange, source_kind: SourceKind) -> Self {
+        Self {
+            kind,
+            span,
+            source_kind,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum SyntaxItemKind {
+    FileModule(SymbolId),
+    SymbolDeclaration(SymbolId),
+    SymbolReference(SymbolId),
+    TypeDeclaration(TypeId),
+    TypeReference(TypeId),
+    FieldDeclaration(SyntaxField),
+    FieldReference(SyntaxField),
+    FieldInitializer(SyntaxField),
+    Scope(ScopeId),
+    CompletionContext(CompletionContext),
+}
+
+#[derive(Debug, Clone)]
+pub struct SyntaxField {
+    pub name: String,
+    pub container: TypeId,
+    pub ty: TypeId,
+}
+
+#[derive(Debug, Clone)]
+pub enum CompletionContext {
+    Document,
+    Item,
+    Statement,
+    Type,
+    Expression,
+    StructFields {
+        ty: TypeId,
+        specified_fields: Option<HashSet<String>>,
+    },
+    ModuleExports {
+        module: SymbolId,
+        allow_super: bool,
+    },
+}

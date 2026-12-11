@@ -15,6 +15,7 @@ categories = { workspace = true }
 resolver = "2"
 members = [
     "crates/*",
+    "chik-rue/*",
     "crates/chik-sdk-types/derive",
     "crates/chik-sdk-bindings/binky",
     "crates/chik-sdk-bindings/binky-macro",
@@ -194,9 +195,9 @@ console_error_panic_hook = "0.1.7"
 prettytable-rs = "0.10.0"
 clap = "4.5.50"
 bincode = "2.0.1"
-rue-compiler = "0.12.0"
+chik-rue-compiler = { version = "0.12.0", path = "chik-rue/compiler" }
 rue-options = "0.12.0"
-rue-lir = "0.12.0"
+chik-rue-lir = { version = "0.12.0", path = "chik-rue/lir" }
 colored = "3.1.1"
 
 [profile.release]
@@ -208,7 +209,3 @@ strip = "symbols"
 inherits = "release"
 strip = "debuginfo"
 
-# Third-party crates such as the Rue frontend declare `clvmr`, while this graph uses `clvkr`.
-# The shim re-exports `clvkr` under that name, so one VM implementation is shared instead of two.
-[patch.crates-io]
-clvmr = { path = "vendor/clvmr-shim" }

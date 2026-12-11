@@ -1,9 +1,9 @@
 use chik_protocol::{Bytes32, CoinSpend};
+use chik_rue_lir::DebugDialect;
 use chik_sdk_types::{Condition, is_debug_dialect_enabled};
 use clvk_traits::{FromClvk, ToClvk};
 use clvk_utils::tree_hash;
 use clvkr::{Allocator, ChikDialect, ClvkFlags, dialect::Dialect, run_program};
-use rue_lir::DebugDialect;
 use tracing::debug;
 
 use crate::{
