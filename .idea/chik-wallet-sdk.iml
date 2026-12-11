@@ -25,6 +25,13 @@
       <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-bindings/binky-macro/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-bindings/binky/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-types/derive/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-cli/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-daemon/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-daemon/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/chik-sdk-driver/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/pyo3/stub-generator/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/pyo3/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/uniffi/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="jdk" jdkName="Python 3.12" jdkType="Python SDK" />
