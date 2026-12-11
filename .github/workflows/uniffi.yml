@@ -570,13 +570,14 @@ jobs:
           if-no-files-found: error
 
       # Trusted publishing exchanges the workflow's OIDC token for a short-lived API key. The
-      # nuget.org policy names this workflow file, which is why releases run it standalone.
+      # nuget.org policy names this workflow file, which is why releases run it standalone. The
+      # `user` input must be the account that owns the policy, not the package owner's display name.
       - name: Log in to NuGet
         id: nuget-login
         if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/go/')
         uses: NuGet/login@v1
         with:
-          user: Rigidity
+          user: chik
 
       - name: Publish
         if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/go/')
