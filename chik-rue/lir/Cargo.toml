@@ -94,8 +94,11 @@ similar_names = "allow"
 too_many_lines = "allow"
 wildcard_imports = "allow"
 
+# Vendored from Rue 0.12.0 and not maintained here: its test suite ships with the crate, and a
+# newer clippy than upstream used flags style issues we do not intend to chase. Rustc-level
+# denials below still apply, so real errors keep failing the build.
 [lints.clippy.all]
-level = "deny"
+level = "warn"
 priority = -1
 
 [lints.clippy.pedantic]
