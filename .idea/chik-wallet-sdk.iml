@@ -32,6 +32,12 @@
       <sourceFolder url="file://$MODULE_DIR$/pyo3/stub-generator/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/pyo3/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/uniffi/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/clvk/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/compiler/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/hir/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/lint/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/lir/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/chik-rue/types/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="jdk" jdkName="Python 3.12" jdkType="Python SDK" />

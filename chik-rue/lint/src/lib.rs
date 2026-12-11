@@ -1,5 +1,5 @@
 //! Lints run as passes after compilation. Each pass works from the HIR and the declaration graph
-//! in the [`Database`](chik_rue_hir::Database), the parsed documents, and the [`LintSites`] that the
+//! in the [`Database`], the parsed documents, and the [`LintSites`] that the
 //! compiler records while type checking. Most passes are [`HirLintPass`]es, which are called for
 //! each node of the HIR, and can look up the type and location of the expression it was compiled
 //! from. The compiler records these facts without judging them, so whether something is
