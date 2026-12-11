@@ -6,3 +6,4 @@ venv/
 *.costs
 *.bin
 sb.debug
+.idea
