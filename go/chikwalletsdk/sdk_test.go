@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 // must unwraps a result, panicking on errors (which fails the test that called it).

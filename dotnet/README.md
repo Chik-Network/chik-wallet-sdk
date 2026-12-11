@@ -1,6 +1,6 @@
 # Chik Wallet SDK for .NET
 
-.NET bindings for the [Chik Wallet SDK](https://github.com/xch-dev/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-cs](https://github.com/NordSecurity/uniffi-bindgen-cs).
+.NET bindings for the [Chik Wallet SDK](https://github.com/Chik-Network/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-cs](https://github.com/NordSecurity/uniffi-bindgen-cs).
 
 ## Installation
 

@@ -3,7 +3,7 @@ package chikwalletsdk_test
 import (
 	"fmt"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 // This is the example from the README.

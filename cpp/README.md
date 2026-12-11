@@ -1,6 +1,6 @@
 # Chik Wallet SDK for C++
 
-C++ bindings for the [Chik Wallet SDK](https://github.com/xch-dev/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-cpp](https://github.com/NordSecurity/uniffi-bindgen-cpp).
+C++ bindings for the [Chik Wallet SDK](https://github.com/Chik-Network/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-cpp](https://github.com/NordSecurity/uniffi-bindgen-cpp).
 
 ## Building
 

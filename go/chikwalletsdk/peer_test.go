@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 func TestPeerSimulator(t *testing.T) {

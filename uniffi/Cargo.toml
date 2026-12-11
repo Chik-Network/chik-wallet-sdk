@@ -6,8 +6,8 @@ edition = "2024"
 license = "Apache-2.0"
 description = "UniFFI bindings for the Chik Wallet SDK, used to generate Go, C#, C++, Kotlin, and Swift bindings."
 authors = ["Brandon Haggstrom <me@rigidnetwork.com>"]
-homepage = "https://github.com/xch-dev/chik-wallet-sdk"
-repository = "https://github.com/xch-dev/chik-wallet-sdk"
+homepage = "https://github.com/Chik-Network/chik-wallet-sdk"
+repository = "https://github.com/Chik-Network/chik-wallet-sdk"
 
 [lib]
 name = "chik_wallet_sdk"

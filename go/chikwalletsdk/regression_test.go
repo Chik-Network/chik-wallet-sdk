@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 // Ported from the regression tests for the Go bindings in #370, which cover conversions between

@@ -5,7 +5,7 @@ description: Take a piece of chik-wallet-sdk work (an issue, a new puzzle, drive
 
 # Review loop
 
-The user's usual workflow is: an agent implements something, then the user asks for a review pass, the agent fixes the findings, and this repeats until the work is clean. This skill runs that loop for them. It was adapted from the `review-loop` skill in xch-dev/rue, where review rounds caught code that produced wrong results, missing test cases, and logic duplicated next to an existing helper. In this repo the costly mistakes are spends that fail, or succeed when they shouldn't, on paths no test exercises, parsers that accept a coin they shouldn't (or reject one they should accept), and bindings that drift between Rust, Node.js, WASM, Python and the UniFFI languages (Go, .NET, C++).
+The user's usual workflow is: an agent implements something, then the user asks for a review pass, the agent fixes the findings, and this repeats until the work is clean. This skill runs that loop for them. It was adapted from the `review-loop` skill in Chik-Network/rue, where review rounds caught code that produced wrong results, missing test cases, and logic duplicated next to an existing helper. In this repo the costly mistakes are spends that fail, or succeed when they shouldn't, on paths no test exercises, parsers that accept a coin they shouldn't (or reject one they should accept), and bindings that drift between Rust, Node.js, WASM, Python and the UniFFI languages (Go, .NET, C++).
 
 The loop is: **scope and write the brief → implement → review → verify and fix → repeat until a stop condition → final checks → commit, PR and report.**
 

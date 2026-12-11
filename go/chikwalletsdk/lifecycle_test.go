@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 // Ported from the Go bindings in #370. These cover how the generated Go wrappers manage the Rust

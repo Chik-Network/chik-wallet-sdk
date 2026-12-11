@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 // Ported from the Clvk.alloc tests for the Go bindings in #370. There, alloc took Go values and

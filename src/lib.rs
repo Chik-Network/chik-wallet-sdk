@@ -5,7 +5,7 @@
 //! puzzle, CATs, NFTs, DIDs, vaults, offers, and more, calculating and making the signatures
 //! they need, testing them against a simulator, and submitting them to the network through a
 //! full node peer or an RPC API. It is not a prebuilt wallet. For that, see
-//! [Sage Wallet](https://github.com/xch-dev/sage), which is built with this SDK.
+//! [Sage Wallet](https://github.com/Chik-Network/sage), which is built with this SDK.
 //!
 //! To learn more about developing on Chik and its coin set model, see
 //! [xch.dev](https://xch.dev).

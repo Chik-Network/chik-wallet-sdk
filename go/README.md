@@ -1,11 +1,11 @@
 # Chik Wallet SDK for Go
 
-Go bindings for the [Chik Wallet SDK](https://github.com/xch-dev/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-go](https://github.com/NordSecurity/uniffi-bindgen-go).
+Go bindings for the [Chik Wallet SDK](https://github.com/Chik-Network/chik-wallet-sdk), generated with [UniFFI](https://mozilla.github.io/uniffi-rs/) and [uniffi-bindgen-go](https://github.com/NordSecurity/uniffi-bindgen-go).
 
 ## Installation
 
 ```bash
-go get github.com/xch-dev/chik-wallet-sdk/go
+go get github.com/Chik-Network/chik-wallet-sdk/go
 ```
 
 Each release of the module includes the generated bindings and a prebuilt static library for every supported platform, so no Rust toolchain is required. A C compiler is needed, since the package uses cgo.
@@ -30,7 +30,7 @@ package main
 import (
 	"fmt"
 
-	sdk "github.com/xch-dev/chik-wallet-sdk/go/chikwalletsdk"
+	sdk "github.com/Chik-Network/chik-wallet-sdk/go/chikwalletsdk"
 )
 
 func main() {

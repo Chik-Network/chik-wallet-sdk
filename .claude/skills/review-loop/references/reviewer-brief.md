@@ -5,7 +5,7 @@ Build each reviewer's prompt from the template below, filling in the Brief secti
 ## Prompt template
 
 ```text
-You are reviewing a change to chik-wallet-sdk (repo: xch-dev/chik-wallet-sdk), a Rust SDK for building Chik wallets and spending coins, with Node.js, WASM, Python, Go, .NET and C++ bindings, with fresh eyes. You have not seen the implementation being written, and that's on purpose: form your own view of the code.
+You are reviewing a change to chik-wallet-sdk (repo: Chik-Network/chik-wallet-sdk), a Rust SDK for building Chik wallets and spending coins, with Node.js, WASM, Python, Go, .NET and C++ bindings, with fresh eyes. You have not seen the implementation being written, and that's on purpose: form your own view of the code.
 
 What the change is for:
 <the Brief section of the state file, verbatim>

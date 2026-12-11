@@ -12,8 +12,8 @@
     <Authors>Brandon Haggstrom</Authors>
     <Description>An unofficial SDK for building Chik wallets.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/xch-dev/chik-wallet-sdk</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/xch-dev/chik-wallet-sdk</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/Chik-Network/chik-wallet-sdk</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/Chik-Network/chik-wallet-sdk</RepositoryUrl>
     <PackageTags>chik;wallet;blockchain;crypto</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
