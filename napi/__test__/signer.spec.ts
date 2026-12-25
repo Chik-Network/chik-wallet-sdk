@@ -197,6 +197,11 @@ test("consensus constants describe mainnet, testnet11, and custom networks", (t)
   const testnet11 = ConsensusConstants.testnet11();
 
   t.is(
+    toHex(mainnet.aggSigConstants().me()),
+    toHex(AggSigConstants.mainnet().me()),
+  );
+  // Chik mainnet uses a distinct AGG_SIG_ME additional data, not the genesis challenge.
+  t.not(
     toHex(mainnet.genesisChallenge()),
     toHex(AggSigConstants.mainnet().me()),
   );

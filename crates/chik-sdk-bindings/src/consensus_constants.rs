@@ -17,7 +17,8 @@ pub struct ConsensusConstants(pub(crate) chik_consensus::consensus_constants::Co
 impl ConsensusConstants {
     /// Creates mainnet's consensus constants with a different genesis challenge and `AGG_SIG_ME`
     /// additional data. The additional data for the other `AGG_SIG_*` conditions is derived from
-    /// `agg_sig_me`. On mainnet and testnet11, `agg_sig_me` is the genesis challenge.
+    /// `agg_sig_me`. Testnet11 uses its genesis challenge as `agg_sig_me`; Chik mainnet uses a
+    /// distinct network-wide value.
     pub fn new(genesis_challenge: Bytes32, agg_sig_me: Bytes32) -> Result<Self> {
         Ok(Self(default_constants(genesis_challenge, agg_sig_me)))
     }
