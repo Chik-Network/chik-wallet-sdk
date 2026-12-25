@@ -1,7 +1,12 @@
-use std::{cmp::Ordering, fmt};
+use std::{
+    cmp::Ordering,
+    fmt,
+    hash::{Hash, Hasher},
+};
 
+use chik_sdk_types::tree_hash_ptr;
 use clvk_traits::{FromClvk, FromClvkError, ToClvk, ToClvkError};
-use clvk_utils::{ToTreeHash, TreeHash, tree_hash};
+use clvk_utils::{ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 use hex_literal::hex;
 
@@ -54,7 +59,7 @@ impl HashedPtr {
 
     /// Creates a [`HashedPtr`] by calculating the tree hash of the value in the allocator.
     pub fn from_ptr(allocator: &Allocator, ptr: NodePtr) -> Self {
-        Self::new(ptr, tree_hash(allocator, ptr))
+        Self::new(ptr, tree_hash_ptr(allocator, ptr))
     }
 
     /// The pointer to the value.
@@ -83,6 +88,13 @@ impl fmt::Display for HashedPtr {
 impl PartialEq for HashedPtr {
     fn eq(&self, other: &Self) -> bool {
         self.tree_hash == other.tree_hash
+    }
+}
+
+// Equality is by tree hash, so hashing must be too.
+impl Hash for HashedPtr {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.tree_hash.hash(state);
     }
 }
 
@@ -119,6 +131,8 @@ impl ToTreeHash for HashedPtr {
 
 #[cfg(test)]
 mod tests {
+    use clvk_utils::tree_hash;
+
     use super::*;
 
     #[test]

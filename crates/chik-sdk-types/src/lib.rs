@@ -41,7 +41,9 @@
 //! ## Running and compiling puzzles
 //!
 //! [`run_puzzle`] and [`run_puzzle_with_cost`] run a puzzle with a solution, which is useful for
-//! parsing a coin spend's conditions. [`compile_chiklisp`](fn@compile_chiklisp) and
+//! parsing a coin spend's conditions. They use the rules consensus runs puzzles with on mainnet
+//! now ([`default_clvk_flags`]); [`run_puzzle_with_flags`] and [`consensus_flags`] run them with
+//! the rules of another network or height. [`compile_chiklisp`](fn@compile_chiklisp) and
 //! [`compile_rue`](fn@compile_rue) (and the [`compile_chiklisp!`] and [`compile_rue!`] macros,
 //! which implement [`Mod`] for an arguments type) compile source files at runtime, which is
 //! useful for prototyping and tests.
@@ -74,6 +76,7 @@
 //!   `AuctionBidActionArgs`, which run on the action layer. This enables `action-layer`.
 
 #![cfg_attr(not(test), warn(missing_docs))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod puzzles;
 
@@ -84,6 +87,7 @@ mod merkle_tree;
 mod payment_assertion;
 mod puzzle_mod;
 mod run_puzzle;
+mod tree_hash;
 
 pub use condition::*;
 pub use constants::*;
@@ -92,6 +96,7 @@ pub use merkle_tree::*;
 pub use payment_assertion::*;
 pub use puzzle_mod::*;
 pub use run_puzzle::*;
+pub use tree_hash::*;
 
 #[doc(hidden)]
 pub mod __internals {

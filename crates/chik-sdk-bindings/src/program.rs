@@ -1,4 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use binky::{Error, Result};
 use chik_protocol::{Bytes, Coin, Program as SerializedProgram};
@@ -7,30 +10,108 @@ use chik_puzzle_types::{
     offer::{NotarizedPayment as ChikNotarizedPayment, Payment as ChikPayment},
 };
 use chik_sdk_driver::{OptionMetadata, RewardDistributor as SdkRewardDistributor, SpendContext};
-use chik_sdk_types::puzzles::HandleNftMetadata;
-use chik_sdk_types::run_puzzle_with_cost;
+use chik_sdk_types::{
+    consensus_flags, puzzles::HandleNftMetadata, run_puzzle_with_flags, tree_hash_ptr,
+};
 use chiklisp::classic::clvk_tools::stages::run;
 use chiklisp::classic::clvk_tools::stages::stage_0::TRunProgram;
-use chiklisp::classic::clvk_tools::{
-    binutils::disassemble, stages::stage_2::operators::run_program_for_search_paths,
+use chiklisp::classic::{
+    clvk::{
+        __type_compatibility__::{Bytes as ClspBytes, BytesFromType},
+        OPERATORS_LATEST_VERSION, keyword_from_atom,
+    },
+    clvk_tools::{
+        binutils::ir_for_atom, ir::writer::write_ir,
+        stages::stage_2::operators::run_program_for_search_paths,
+    },
 };
 use clvk_traits::{ClvkDecoder, ClvkEncoder, FromClvk};
-use clvk_utils::{TreeHash, tree_hash};
+use clvk_utils::TreeHash;
 use clvkr::{
-    NodePtr, SExp,
+    Allocator, MEMPOOL_MODE, NodePtr, SExp,
     serde::{node_to_bytes, node_to_bytes_backrefs},
 };
 use num_bigint::BigInt;
 
 use crate::{
-    AsProgram, CurriedProgram, MipsMemo, NotarizedPayment, Output, Pair, Payment, Puzzle,
-    RewardDistributorLauncherSolutionInfo,
+    AsProgram, ConsensusConstants, CurriedProgram, MipsMemo, NotarizedPayment, Output, Pair,
+    Payment, Puzzle, RewardDistributorLauncherSolutionInfo,
 };
 
 #[derive(Clone)]
 pub struct Program(pub(crate) Arc<Mutex<SpendContext>>, pub(crate) NodePtr);
 
+pub(crate) fn check_context(
+    origin: &Arc<Mutex<SpendContext>>,
+    context: &Arc<Mutex<SpendContext>>,
+) -> Result<()> {
+    if !Arc::ptr_eq(origin, context) {
+        return Err(Error::Custom(
+            "Value belongs to a different CLVK context".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Writes a value as text, like `disassemble` in `chiklisp` does. That's recursive, even for each item of a list, so a
+/// long list would overflow the stack.
+fn disassemble(allocator: &Allocator, node: NodePtr) -> String {
+    enum Item {
+        /// A value, and whether to write it as an operator's name if it's an atom that has one.
+        Value(NodePtr, bool),
+        /// What comes after the first item of a list.
+        Rest(NodePtr),
+    }
+
+    let is_pair = |node| matches!(allocator.sexp(node), SExp::Pair(..));
+    let write_atom = |atom: NodePtr, allow_keyword: bool| {
+        let atom = allocator.atom(atom).as_ref().to_vec();
+        let ir = ir_for_atom(
+            &ClspBytes::new(Some(BytesFromType::Raw(atom))),
+            allow_keyword,
+            keyword_from_atom(OPERATORS_LATEST_VERSION),
+        );
+        write_ir(Rc::new(ir), 0)
+    };
+
+    let mut text = String::new();
+    let mut items = vec![Item::Value(node, is_pair(node))];
+
+    while let Some(item) = items.pop() {
+        match item {
+            Item::Value(node, allow_keyword) => match allocator.sexp(node) {
+                SExp::Pair(first, rest) => {
+                    text.push('(');
+                    items.push(Item::Rest(rest));
+                    items.push(Item::Value(first, allow_keyword || is_pair(first)));
+                }
+                SExp::Atom => text.push_str(&write_atom(node, allow_keyword)),
+            },
+            Item::Rest(node) => match allocator.sexp(node) {
+                SExp::Pair(first, rest) => {
+                    text.push(' ');
+                    items.push(Item::Rest(rest));
+                    items.push(Item::Value(first, is_pair(first)));
+                }
+                SExp::Atom => {
+                    if allocator.atom_len(node) > 0 {
+                        text.push_str(" . ");
+                        text.push_str(&write_atom(node, false));
+                    }
+                    text.push(')');
+                }
+            },
+        }
+    }
+
+    text
+}
+
 impl Program {
+    pub(crate) fn check_context(&self, context: &Arc<Mutex<SpendContext>>) -> Result<()> {
+        check_context(&self.0, context)
+    }
+
     pub fn compile(&self) -> Result<Output> {
         let mut ctx = self.0.lock().unwrap();
 
@@ -47,7 +128,9 @@ impl Program {
 
     pub fn unparse(&self) -> Result<String> {
         let ctx = self.0.lock().unwrap();
-        Ok(disassemble(&ctx, self.1, None))
+        // The text has every node of the tree, so it's limited to values that can be serialized.
+        node_to_bytes(&ctx, self.1)?;
+        Ok(disassemble(&ctx, self.1))
     }
 
     pub fn serialize(&self) -> Result<SerializedProgram> {
@@ -60,10 +143,28 @@ impl Program {
         Ok(node_to_bytes_backrefs(&ctx, self.1)?.into())
     }
 
-    pub fn run(&self, solution: Self, max_cost: u64, mempool_mode: bool) -> Result<Output> {
+    /// Runs the program with a solution, using the rules consensus runs puzzles with on the
+    /// network described by `constants` at `height`, the previous transaction block height, plus
+    /// the mempool's stricter rules if `mempool_mode` is `true`. With no height, it uses the
+    /// latest rules short of hard fork 2, or the hard fork 2 rules if `constants` activates it at
+    /// height `0` (see `consensus_flags` in `chik-sdk-types`).
+    pub fn run(
+        &self,
+        solution: Self,
+        max_cost: u64,
+        mempool_mode: bool,
+        constants: ConsensusConstants,
+        height: Option<u32>,
+    ) -> Result<Output> {
+        let mut flags = consensus_flags(&constants.0, height).to_clvk_flags();
+
+        if mempool_mode {
+            flags |= MEMPOOL_MODE;
+        }
+
         let mut ctx = self.0.lock().unwrap();
 
-        let reduction = run_puzzle_with_cost(&mut ctx, self.1, solution.1, max_cost, mempool_mode)?;
+        let reduction = run_puzzle_with_flags(&mut ctx, self.1, solution.1, max_cost, flags)?;
 
         Ok(Output {
             value: Program(self.0.clone(), reduction.1),
@@ -119,7 +220,7 @@ impl Program {
 
     pub fn tree_hash(&self) -> Result<TreeHash> {
         let ctx = self.0.lock().unwrap();
-        Ok(tree_hash(&ctx, self.1))
+        Ok(tree_hash_ptr(&ctx, self.1))
     }
 
     pub fn is_atom(&self) -> Result<bool> {

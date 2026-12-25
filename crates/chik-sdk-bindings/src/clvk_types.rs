@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use binky::{Error, Result};
 use chik_bls::SecretKey;
 use chik_protocol::{Bytes32, Coin};
@@ -9,6 +11,17 @@ use crate::{Nft, Program};
 pub struct Spend {
     pub puzzle: Program,
     pub solution: Program,
+}
+
+impl Spend {
+    pub(crate) fn into_sdk_in(
+        self,
+        clvk: &Arc<Mutex<chik_sdk_driver::SpendContext>>,
+    ) -> Result<chik_sdk_driver::Spend> {
+        self.puzzle.check_context(clvk)?;
+        self.solution.check_context(clvk)?;
+        Ok(self.into())
+    }
 }
 
 impl From<Spend> for chik_sdk_driver::Spend {

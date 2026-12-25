@@ -73,6 +73,7 @@
 //! ```
 
 #![cfg_attr(not(test), warn(missing_docs))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod announcements;
 mod benchmark;
@@ -107,8 +108,8 @@ mod peer_simulator;
 pub use peer_simulator::*;
 
 use chik_protocol::{Bytes32, Program};
+use chik_sdk_types::tree_hash_ptr;
 use clvk_traits::{FromClvk, ToClvk};
-use clvk_utils::tree_hash;
 use clvkr::Allocator;
 
 /// Converts any value that implements [`ToClvk`] into a serialized [`Program`].
@@ -167,7 +168,7 @@ pub fn to_puzzle(value: impl ToClvk<Allocator>) -> anyhow::Result<(Bytes32, Prog
     let mut allocator = Allocator::new();
     let ptr = value.to_clvk(&mut allocator)?;
     let puzzle_reveal = Program::from_clvk(&allocator, ptr)?;
-    let puzzle_hash = tree_hash(&allocator, ptr);
+    let puzzle_hash = tree_hash_ptr(&allocator, ptr);
     Ok((puzzle_hash.into(), puzzle_reveal))
 }
 

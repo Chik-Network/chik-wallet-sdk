@@ -193,7 +193,7 @@ func TestCurryAddFunction(t *testing.T) {
 	addMod := must(clvk.Deserialize(fromHex("ff10ff02ff0580")))
 	addToTen := must(addMod.Curry([]*sdk.Program{must(clvk.Int("10"))}))
 	solution := must(clvk.List([]*sdk.Program{must(clvk.Int("5"))}))
-	output := must(addToTen.Run(solution, 10_000_000, true))
+	output := must(addToTen.Run(solution, 10_000_000, true, must(sdk.ConsensusConstantsMainnet()), nil))
 	defer output.Destroy()
 
 	if value := must(output.Value().ToInt()); value == nil || *value != "15" {

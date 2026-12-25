@@ -32,10 +32,11 @@ use chik_sdk_types::{
         PasskeyMemberPuzzleAssert, PreventConditionOpcode, R1Member, R1MemberPuzzleAssert,
         SingletonMember, SingletonMemberWithMode, Timelock,
     },
+    tree_hash_ptr,
 };
 use chik_secp::{K1PublicKey, R1PublicKey};
 use clvk_traits::{FromClvk, ToClvk, apply_constants};
-use clvk_utils::{ToTreeHash, TreeCache, TreeHash, tree_hash_cached};
+use clvk_utils::{ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 
 use crate::{
@@ -867,10 +868,7 @@ impl MemberMemo<NodePtr> {
             }
         }
 
-        // The cache keeps this linear if the memo shares subtrees.
-        if tree_hash_cached(allocator, self.memo, &mut TreeCache::default())
-            == self.puzzle_hash.into()
-        {
+        if tree_hash_ptr(allocator, self.memo) == self.puzzle_hash.into() {
             return Some(ParsedMember::Custom(self.memo));
         }
 

@@ -12,10 +12,10 @@ use chik_sdk_types::{
         DELEGATION_LAYER_PUZZLE_HASH, DL_METADATA_UPDATER_PUZZLE_HASH, DelegationLayerArgs,
         DelegationLayerSolution,
     },
-    run_puzzle,
+    run_puzzle, tree_hash_ptr,
 };
 use clvk_traits::{FromClvk, FromClvkError, ToClvk};
-use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash, tree_hash};
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 use num_bigint::BigInt;
 
@@ -420,7 +420,7 @@ where
                 program: TreeHash::new(NFT_STATE_LAYER_HASH),
                 args: NftStateLayerArgs::<TreeHash, TreeHash> {
                     mod_hash: NFT_STATE_LAYER_HASH.into(),
-                    metadata: tree_hash(allocator, new_metadata_ptr),
+                    metadata: tree_hash_ptr(allocator, new_metadata_ptr),
                     metadata_updater_puzzle_hash: new_metadata_updater_puzzle_hash,
                     inner_puzzle: inner_create_coin_condition.puzzle_hash.into(),
                 },
@@ -1729,7 +1729,7 @@ pub mod tests {
         StandardLayer::new(owner.pk).spend(ctx, coin, launch_singleton)?;
 
         // owner melts
-        let output_conds = Conditions::new().melt_singleton();
+        let output_conds = Conditions::new().melt_singleton(None);
         let inner_datastore_spend =
             StandardLayer::new(owner.pk).spend_with_conditions(ctx, output_conds)?;
 
@@ -1873,7 +1873,7 @@ pub mod tests {
         StandardLayer::new(owner.pk).spend(ctx, coin, launch_singleton)?;
 
         // attacker tries to melt the coin via delegated puzzle
-        let conds = Conditions::new().melt_singleton();
+        let conds = Conditions::new().melt_singleton(None);
         let inner_datastore_spend = puzzle.get_spend(ctx, attacker.pk, conds)?;
 
         let new_spend = src_datastore.spend(ctx, inner_datastore_spend)?;

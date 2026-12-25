@@ -35,9 +35,8 @@
 //! use chik_bls::{SecretKey, Signature, aggregate_verify, sign};
 //! use chik_protocol::{Bytes, Bytes32, Coin, CoinSpend, Program, SpendBundle};
 //! use chik_sdk_signer::{AggSigConstants, RequiredSignature};
-//! use chik_sdk_types::{Conditions, TESTNET11_CONSTANTS};
+//! use chik_sdk_types::{Conditions, TESTNET11_CONSTANTS, tree_hash_ptr};
 //! use clvk_traits::{FromClvk, ToClvk, clvk_quote};
-//! use clvk_utils::tree_hash;
 //! use clvkr::Allocator;
 //!
 //! let mut allocator = Allocator::new();
@@ -47,7 +46,7 @@
 //! // A puzzle that ignores its solution and requires a signature from the key.
 //! let conditions = Conditions::new().agg_sig_me(public_key, Bytes::new(b"hello".to_vec()));
 //! let puzzle = clvk_quote!(conditions).to_clvk(&mut allocator)?;
-//! let puzzle_hash = Bytes32::from(tree_hash(&allocator, puzzle));
+//! let puzzle_hash = Bytes32::from(tree_hash_ptr(&allocator, puzzle));
 //!
 //! let coin = Coin::new(Bytes32::new([0; 32]), puzzle_hash, 1);
 //! let coin_spend = CoinSpend::new(
@@ -80,6 +79,7 @@
 //! ```
 
 #![cfg_attr(not(test), warn(missing_docs))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod bls;
 mod error;

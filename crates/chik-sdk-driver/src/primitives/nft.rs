@@ -9,15 +9,15 @@ use chik_puzzles::SETTLEMENT_PAYMENT_HASH;
 use chik_sdk_types::{
     Conditions,
     conditions::{TradePrice, TransferNft},
+    tree_hash_ptr,
 };
 use chik_sha2::Sha256;
 use clvk_traits::{ToClvk, clvk_list};
-use clvk_utils::tree_hash;
 use clvkr::{Allocator, NodePtr};
 
 use crate::{
-    DriverError, HashedPtr, Layer, Puzzle, SettlementLayer, Singleton, SingletonInfo, Spend,
-    SpendContext, SpendWithConditions,
+    CostBudget, DriverError, HashedPtr, Layer, Puzzle, SettlementLayer, Singleton, SingletonInfo,
+    Spend, SpendContext, SpendWithConditions,
 };
 
 mod metadata_update;
@@ -150,6 +150,9 @@ impl Nft {
     ///
     /// The child is hinted with the new p2 puzzle hash. The current owner is left unchanged.
     ///
+    /// Returns [`DriverError::MetadataNotUpdated`] if the default metadata updater would ignore the
+    /// update. See [`MetadataUpdate`].
+    ///
     /// This spend requires a [`Layer`] that supports [`SpendWithConditions`]. If it doesn't, you can
     /// use [`Nft::spend_with`] instead.
     pub fn transfer_with_metadata<I>(
@@ -163,6 +166,13 @@ impl Nft {
     where
         I: SpendWithConditions,
     {
+        run_new_metadata_update(
+            ctx,
+            self.info.metadata,
+            self.info.metadata_updater_puzzle_hash,
+            metadata_update,
+        )?;
+
         let memos = ctx.hint(p2_puzzle_hash)?;
 
         self.spend_with(
@@ -344,8 +354,14 @@ impl Nft {
         parent_puzzle: Puzzle,
         parent_solution: NodePtr,
     ) -> Result<Option<Self>, DriverError> {
-        Self::parse_child_with_transfer(allocator, parent_coin, parent_puzzle, parent_solution)
-            .map(|parsed| parsed.map(|(nft, _)| nft))
+        Self::parse_child_with_transfer(
+            allocator,
+            parent_coin,
+            parent_puzzle,
+            parent_solution,
+            &mut CostBudget::unmetered(),
+        )
+        .map(|parsed| parsed.map(|(nft, _)| nft))
     }
 
     pub(crate) fn parse_child_with_transfer(
@@ -353,6 +369,7 @@ impl Nft {
         parent_coin: Coin,
         parent_puzzle: Puzzle,
         parent_solution: NodePtr,
+        budget: &mut CostBudget,
     ) -> Result<Option<(Self, Option<TransferNft>)>, DriverError> {
         let Some((parent_info, p2_puzzle)) = NftInfo::parse(allocator, parent_puzzle)? else {
             return Ok(None);
@@ -367,6 +384,7 @@ impl Nft {
         let (info, create_coin, transfer) = parent_info.child_and_transfer_from_p2_spend(
             allocator,
             Spend::new(p2_puzzle.ptr(), p2_solution),
+            budget,
         )?;
 
         let nft = Self {
@@ -436,7 +454,7 @@ pub fn assignment_puzzle_announcement_id(
     let mut hasher = Sha256::new();
     hasher.update(nft_full_puzzle_hash);
     hasher.update([0xad, 0x4c]);
-    hasher.update(tree_hash(&allocator, new_nft_owner_args));
+    hasher.update(tree_hash_ptr(&allocator, new_nft_owner_args));
 
     Bytes32::new(hasher.finalize())
 }
@@ -602,6 +620,23 @@ mod tests {
         assert!(matches!(
             error,
             DriverError::MetadataUpdaterPuzzleHashMismatch
+        ));
+
+        // There's no list of license URIs in the metadata for the updater to prepend to.
+        let ignored_update = MetadataUpdate {
+            kind: UriKind::License,
+            uri: "license.com".to_string(),
+        }
+        .spend(ctx)?;
+        assert!(matches!(
+            nft.transfer_with_metadata(
+                ctx,
+                &alice_p2,
+                alice.puzzle_hash,
+                ignored_update,
+                Conditions::new(),
+            ),
+            Err(DriverError::MetadataNotUpdated)
         ));
 
         let parent_nft = nft;

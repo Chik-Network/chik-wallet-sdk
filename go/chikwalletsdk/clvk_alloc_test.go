@@ -83,8 +83,11 @@ func TestAllocConditions(t *testing.T) {
 	assertEphemeral := must(sdk.NewAssertEphemeral())
 	defer assertEphemeral.Destroy()
 
-	meltSingleton := must(sdk.NewMeltSingleton())
+	meltSingleton := must(sdk.NewMeltSingleton(nil))
 	defer meltSingleton.Destroy()
+
+	meltSingletonWithPuzzleHash := must(sdk.NewMeltSingleton(&puzzleHash))
+	defer meltSingletonWithPuzzleHash.Destroy()
 
 	cases := []struct {
 		value    sdk.ClvkType
@@ -93,6 +96,8 @@ func TestAllocConditions(t *testing.T) {
 		{sdk.ClvkTypeCreateCoin{Value: createCoin}, must(clvk.CreateCoin(puzzleHash, 999, nil))},
 		{sdk.ClvkTypeReserveFee{Value: reserveFee}, must(clvk.ReserveFee(500))},
 		{sdk.ClvkTypeAssertEphemeral{Value: assertEphemeral}, must(clvk.AssertEphemeral())},
+		{sdk.ClvkTypeMeltSingleton{Value: meltSingleton}, must(clvk.MeltSingleton(nil))},
+		{sdk.ClvkTypeMeltSingleton{Value: meltSingletonWithPuzzleHash}, must(clvk.MeltSingleton(&puzzleHash))},
 	}
 
 	for _, c := range cases {

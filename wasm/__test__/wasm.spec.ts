@@ -103,7 +103,7 @@ test("alloc", (t) => {
     Buffer.from("00".repeat(32), "hex"),
     null,
     undefined,
-    new RunCatTail(clvk.nil(), clvk.nil()),
+    new RunCatTail(null, clvk.nil(), clvk.nil()),
   ]);
 
   t.is(

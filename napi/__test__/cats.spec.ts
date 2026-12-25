@@ -41,7 +41,7 @@ test("issues and spends a cat", (t) => {
         alice.pk,
         clvk.delegatedSpend([
           clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
-          clvk.runCatTail(tail, clvk.nil()),
+          clvk.runCatTail(null, tail, clvk.nil()),
         ]),
       ),
     ),
@@ -96,7 +96,7 @@ test("issues and melts a cat", (t) => {
       clvk.standardSpend(
         alice.pk,
         clvk.delegatedSpend([
-          clvk.runCatTail(tail, clvk.nil()),
+          clvk.runCatTail(null, tail, clvk.nil()),
           clvk.createCoin(alice.puzzleHash, 300n),
           clvk.createCoin(alice.puzzleHash, 500n),
           clvk.createCoin(alice.puzzleHash, 200n),
@@ -111,7 +111,7 @@ test("issues and melts a cat", (t) => {
       const conditions: Program[] = [];
 
       if (i === 1) {
-        conditions.push(clvk.runCatTail(tail, clvk.nil()));
+        conditions.push(clvk.runCatTail(null, tail, clvk.nil()));
       }
 
       return new CatSpend(
@@ -158,7 +158,7 @@ test("issues and spends a revocable cat", (t) => {
         alice.pk,
         clvk.delegatedSpend([
           clvk.createCoin(alice.puzzleHash, 1n, clvk.alloc([alice.puzzleHash])),
-          clvk.runCatTail(tail, clvk.nil()),
+          clvk.runCatTail(null, tail, clvk.nil()),
         ]),
       ),
     ),

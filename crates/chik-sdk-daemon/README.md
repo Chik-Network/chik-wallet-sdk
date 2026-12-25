@@ -8,9 +8,9 @@ Add the crate with one of the TLS features enabled:
 
 ```toml
 [dependencies]
-chik-sdk-daemon = { version = "0.39.0", features = ["native-tls"] }
+chik-sdk-daemon = { version = "0.40.0", features = ["native-tls"] }
 # or
-chik-sdk-daemon = { version = "0.39.0", features = ["rustls"] }
+chik-sdk-daemon = { version = "0.40.0", features = ["rustls"] }
 ```
 
 ## Connecting to the Daemon

@@ -6,12 +6,13 @@ use chik_puzzles::SETTLEMENT_PAYMENT_HASH;
 use chik_sdk_types::{
     Condition, Conditions, MerkleTree, Mod,
     puzzles::{P2OneOfManyArgs, PartialOfferArgs, PartialOfferPrice, RevocationArgs},
+    tree_hash_ptr,
 };
 use clvk_traits::{
     ClvkDecoder, ClvkEncoder, FromClvk, FromClvkError, ToClvk, ToClvkError, clvk_list, clvk_quote,
     match_quote,
 };
-use clvk_utils::{ToTreeHash, TreeHash, tree_hash};
+use clvk_utils::{ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 
 use crate::{CatMaker, DriverError, SpendContext};
@@ -223,7 +224,7 @@ impl PartialOfferInfo {
             .find_map(Condition::as_reserve_fee)
             .map(|condition| condition.amount);
 
-        if tree_hash(allocator, quoted_conditions)
+        if tree_hash_ptr(allocator, quoted_conditions)
             != quoted_conditions_hash(expiration, required_fee)
         {
             return Err(DriverError::UnsupportedPartialOfferConditions);

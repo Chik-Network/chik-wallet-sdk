@@ -1,6 +1,6 @@
 [package]
 name = "chik-wallet-sdk"
-version = "0.39.0"
+version = "0.40.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "An unofficial SDK for building Chik wallets."
@@ -114,19 +114,19 @@ anyhow = { workspace = true }
 hex-literal = { workspace = true }
 
 [workspace.dependencies]
-chik-wallet-sdk = { version = "0.39.0", path = "." }
-chik-sdk-client = { version = "0.39.0", path = "./crates/chik-sdk-client" }
-chik-sdk-driver = { version = "0.39.0", path = "./crates/chik-sdk-driver" }
-chik-sdk-signer = { version = "0.39.0", path = "./crates/chik-sdk-signer" }
-chik-sdk-test = { version = "0.39.0", path = "./crates/chik-sdk-test" }
-chik-sdk-types = { version = "0.39.0", path = "./crates/chik-sdk-types" }
-chik-sdk-derive = { version = "0.39.0", path = "./crates/chik-sdk-types/derive" }
-chik-sdk-utils = { version = "0.39.0", path = "./crates/chik-sdk-utils" }
-chik-sdk-coinset = { version = "0.39.0", path = "./crates/chik-sdk-coinset" }
-chik-sdk-daemon = { version = "0.39.0", path = "./crates/chik-sdk-daemon" }
-chik-sdk-bindings = { version = "0.39.0", path = "./crates/chik-sdk-bindings" }
-binky = { version = "0.39.0", path = "./crates/chik-sdk-bindings/binky" }
-binky-macro = { version = "0.39.0", path = "./crates/chik-sdk-bindings/binky-macro" }
+chik-wallet-sdk = { version = "0.40.0", path = "." }
+chik-sdk-client = { version = "0.40.0", path = "./crates/chik-sdk-client" }
+chik-sdk-driver = { version = "0.40.0", path = "./crates/chik-sdk-driver" }
+chik-sdk-signer = { version = "0.40.0", path = "./crates/chik-sdk-signer" }
+chik-sdk-test = { version = "0.40.0", path = "./crates/chik-sdk-test" }
+chik-sdk-types = { version = "0.40.0", path = "./crates/chik-sdk-types" }
+chik-sdk-derive = { version = "0.40.0", path = "./crates/chik-sdk-types/derive" }
+chik-sdk-utils = { version = "0.40.0", path = "./crates/chik-sdk-utils" }
+chik-sdk-coinset = { version = "0.40.0", path = "./crates/chik-sdk-coinset" }
+chik-sdk-daemon = { version = "0.40.0", path = "./crates/chik-sdk-daemon" }
+chik-sdk-bindings = { version = "0.40.0", path = "./crates/chik-sdk-bindings" }
+binky = { version = "0.40.0", path = "./crates/chik-sdk-bindings/binky" }
+binky-macro = { version = "0.40.0", path = "./crates/chik-sdk-bindings/binky-macro" }
 chik-ssl = "0.54.0"
 chik-protocol = "0.54.0"
 chik-consensus = "0.54.0"

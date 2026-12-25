@@ -89,7 +89,7 @@ public class SdkTests
 
         var addMod = clvk.Deserialize(Convert.FromHexString("ff10ff02ff0580"));
         var addToTen = addMod.Curry([clvk.Int("10")]);
-        using var output = addToTen.Run(clvk.List([clvk.Int("5")]), 10_000_000, true);
+        using var output = addToTen.Run(clvk.List([clvk.Int("5")]), 10_000_000, true, ConsensusConstants.Mainnet(), null);
 
         Assert.Equal("15", output.Value().ToInt());
         Assert.Equal(1082UL, output.Cost());

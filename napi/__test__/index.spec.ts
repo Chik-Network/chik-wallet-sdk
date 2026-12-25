@@ -1,9 +1,11 @@
 import test from "ava";
 
 import {
+  BlsPair,
   bytesEqual,
   Clvk,
   Coin,
+  ConsensusConstants,
   Constants,
   curryTreeHash,
   fromHex,
@@ -11,9 +13,14 @@ import {
   NftMetadata,
   NftMint,
   PublicKey,
+  SecretKey,
+  Signature,
   Simulator,
+  SpendBundle,
   spendBundleCost,
   toHex,
+  treeHashAtom,
+  treeHashPair,
 } from "../index.js";
 
 test("calculate coin id", (t) => {
@@ -172,15 +179,96 @@ test("public key roundtrip", (t) => {
   t.true(bytesEqual(PublicKey.infinity().toBytes(), pk.toBytes()));
 });
 
+test("secret key from short seed throws", (t) => {
+  t.throws(() => SecretKey.fromSeed(new Uint8Array(31)), {
+    message: /expected at least 32 bytes, found 31/,
+  });
+  t.notThrows(() => SecretKey.fromSeed(new Uint8Array(32)));
+});
+
+test("many key pairs from an overflowing seed range throws", (t) => {
+  const max = 2n ** 64n - 1n;
+  t.throws(() => BlsPair.manyFromSeed(max, 2), { message: /overflows u64/ });
+  t.is(BlsPair.manyFromSeed(max, 1).length, 1);
+});
+
+test("offer security coin from an offer without xch throws", (t) => {
+  const clvk = new Clvk();
+  const offer = new SpendBundle([], Signature.infinity());
+
+  t.throws(() => clvk.createOfferSecurityCoin(offer), {
+    message: /offer doesn't offer any XCH/,
+  });
+  t.throws(
+    () =>
+      clvk.createOfferSecurityCoinWithKey(
+        offer,
+        SecretKey.fromSeed(new Uint8Array(32)),
+      ),
+    { message: /offer doesn't offer any XCH/ },
+  );
+});
+
 test("curry add function", (t) => {
   const clvk = new Clvk();
 
   const addMod = clvk.deserialize(fromHex("ff10ff02ff0580"));
   const addToTen = addMod.curry([clvk.alloc(10)]);
-  const result = addToTen.run(clvk.alloc([5]), 10000000n, true);
+  const result = addToTen.run(
+    clvk.alloc([5]),
+    10000000n,
+    true,
+    ConsensusConstants.mainnet(),
+  );
 
   t.is(result.value.toBoundCheckedNumber(), 15);
   t.is(result.cost, 1082n);
+});
+
+test("run with consensus rules", (t) => {
+  const clvk = new Clvk();
+
+  // (a (i (= (keccak256 (q . "foobar")) (q . hash)) (q . 1) (q x)) ()) uses keccak256 outside
+  // of the softfork guard. It returns nil if the hash matches and raises otherwise.
+  const program = clvk.deserialize(
+    fromHex(
+      "ff02ffff03ffff09ffff3effff0186666f6f62617280ffff01a038d18acb67d25c8bb9942764b62f18e17054f66a817bd4295423adf9ed98873e80ffff0101ffff01ff088080ff8080",
+    ),
+  );
+  const mainnet = ConsensusConstants.mainnet();
+  const hardFork2 = mainnet.hardFork2Height();
+
+  // Before hard fork 2, keccak256 is only available inside the softfork guard.
+  t.throws(() => program.run(clvk.nil(), 0n, false, mainnet));
+  t.throws(() => program.run(clvk.nil(), 0n, false, mainnet, hardFork2 - 1));
+
+  // From hard fork 2, it's available outside the guard too, even in mempool mode.
+  const atFork = program.run(clvk.nil(), 0n, true, mainnet, hardFork2);
+  t.true(atFork.value.isNull());
+
+  // With no height, a network that activates hard fork 2 at genesis uses its rules.
+  const genesisFork = mainnet.withHardFork2Height(0);
+  const result = program.run(clvk.nil(), 0n, true, genesisFork);
+  t.true(result.value.isNull());
+
+  // (0x7f00 (q . 1)) uses an unknown operator, which returns nil outside of mempool mode, and
+  // fails in mempool mode.
+  const unknown = clvk.deserialize(fromHex("ff827f00ffff010180"));
+  const lenient = unknown.run(clvk.nil(), 0n, false, mainnet, hardFork2);
+  t.true(lenient.value.isNull());
+  t.throws(() => unknown.run(clvk.nil(), 0n, true, mainnet, hardFork2));
+
+  // modpow is disabled before hard fork 2.
+  const modpow = clvk.deserialize(
+    fromHex("ff3cffff0102ffff010affff018203e880"),
+  );
+  t.throws(() => modpow.run(clvk.nil(), 0n, false, mainnet));
+  t.is(
+    modpow
+      .run(clvk.nil(), 0n, false, mainnet, hardFork2)
+      .value.toBoundCheckedNumber(),
+    24,
+  );
 });
 
 test("curry roundtrip", (t) => {
@@ -287,8 +375,22 @@ test("mint and spend nft", (t) => {
     ),
   );
 
-  t.is(spendBundleCost(coinSpends, true, 9_500_000), 61_437_425n);
-  t.is(spendBundleCost(coinSpends, true), 66_418_338n);
+  t.is(
+    spendBundleCost(coinSpends, ConsensusConstants.mainnet(), 9_500_000),
+    61_437_425n,
+  );
+  t.is(spendBundleCost(coinSpends, ConsensusConstants.mainnet()), 66_418_338n);
+
+  // The cost follows the network's fork heights: with the 3.0 hard fork before the given
+  // height, it's the cost after the fork.
+  t.is(
+    spendBundleCost(
+      coinSpends,
+      ConsensusConstants.mainnet().withHardFork2Height(9_000_000),
+      9_500_000,
+    ),
+    66_418_338n,
+  );
 });
 
 test("create and parse condition", (t) => {
@@ -309,6 +411,31 @@ test("create and parse condition", (t) => {
       .filter((memo) => memo !== null),
     [puzzleHash],
   );
+});
+
+test("parse melt condition with and without a puzzle hash", (t) => {
+  const clvk = new Clvk();
+
+  const puzzleHash = fromHex("ff".repeat(32));
+
+  t.is(clvk.meltSingleton().parseMeltSingleton()?.puzzleHash, null);
+  t.true(
+    bytesEqual(
+      clvk.meltSingleton(puzzleHash).parseMeltSingleton()!.puzzleHash!,
+      puzzleHash,
+    ),
+  );
+});
+
+test("non-canonical opcode is not parsed as a condition", (t) => {
+  const clvk = new Clvk();
+
+  // (0x0033 0x01..01 1) isn't a CREATE_COIN to consensus, which only accepts the opcode 51.
+  const condition = clvk.deserialize(
+    fromHex(`ff820033ffa0${"01".repeat(32)}ff0180`),
+  );
+
+  t.is(condition.parseCreateCoin(), null);
 });
 
 test("handle nft metadata nil and populated encodings", (t) => {
@@ -346,4 +473,51 @@ test("handle nft metadata nil and populated encodings", (t) => {
   t.true(parsed !== null && bytesEqual(parsed.metadataHash!, metadataHash));
   t.deepEqual(parsed?.licenseUris, ["https://example.com/license.txt"]);
   t.true(parsed !== null && bytesEqual(parsed.licenseHash!, licenseHash));
+});
+
+test("hash a program that shares nodes", (t) => {
+  const clvk = new Clvk();
+
+  let program = clvk.nil();
+  let hash = treeHashAtom(new Uint8Array());
+
+  // Each pair contains the previous one twice, so this stands for a tree with 2^100 leaves
+  for (let i = 0; i < 100; i++) {
+    program = clvk.pair(program, program);
+    hash = treeHashPair(hash, hash);
+  }
+
+  t.true(bytesEqual(program.treeHash(), hash));
+  t.true(bytesEqual(program.puzzle().puzzleHash, hash));
+
+  // The full tree is too large to write out
+  t.throws(() => program.serialize());
+  t.throws(() => program.unparse());
+
+  t.is(clvk.pair(clvk.nil(), clvk.nil()).unparse(), "(())");
+});
+
+test("unparse values of every shape", (t) => {
+  const clvk = new Clvk();
+
+  for (const text of [
+    "()",
+    "1",
+    "-1",
+    '"hello"',
+    "0x00",
+    "0xffffffff",
+    "(a (q . 2) (c 5 ()))",
+    "(a (q 2 5) 1)",
+    "(q 2 3 . 4)",
+    "((a 5 7) (a 5 7) 2 . 9)",
+    "(() ((())))",
+  ]) {
+    t.is(clvk.parse(text).unparse(), text);
+  }
+
+  // Each item is a level of the tree, so this would be too deep to write recursively.
+  const items = 200_000;
+  const list = clvk.deserialize(fromHex("ff80".repeat(items) + "80"));
+  t.is(list.unparse(), `(${"() ".repeat(items - 1)}())`);
 });

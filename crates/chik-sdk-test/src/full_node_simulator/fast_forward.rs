@@ -3,7 +3,7 @@ use chik_consensus::{
     conditions::ELIGIBLE_FOR_FF, fast_forward::fast_forward_singleton, flags::ConsensusFlags,
 };
 use chik_protocol::{Bytes32, Coin, CoinSpend, SpendBundle};
-use chik_sdk_types::default_constants;
+use chik_sdk_types::{consensus_flags, default_constants};
 use clvkr::{
     Allocator,
     serde::{node_from_bytes, node_to_bytes},
@@ -99,7 +99,7 @@ impl FullNodeSimulator {
             spend_bundle,
             11_000_000_000 / 2,
             &constants,
-            ConsensusFlags::ENABLE_KECCAK_OPS_OUTSIDE_GUARD | ConsensusFlags::COMPUTE_FINGERPRINT,
+            consensus_flags(&constants, None) | ConsensusFlags::COMPUTE_FINGERPRINT,
         ) else {
             return FastForwardResult::NoProgress;
         };

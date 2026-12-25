@@ -1,6 +1,6 @@
 [package]
 name = "chik-sdk-signer"
-version = "0.39.0"
+version = "0.40.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Calculates the signatures required for coin spends in a transaction."
@@ -22,7 +22,6 @@ chik-consensus = { workspace = true }
 chik-sha2 = { workspace = true }
 clvk-traits = { workspace = true, features = ["chik-secp"] }
 clvkr = { workspace = true }
-clvk-utils = { workspace = true }
 thiserror = { workspace = true }
 chik-sdk-types = { workspace = true }
 k256 = { workspace = true }
@@ -30,6 +29,7 @@ tracing = { workspace = true }
 chik-rue-lir = { workspace = true }
 
 [dev-dependencies]
+clvk-utils = { workspace = true }
 chik-puzzle-types = { workspace = true }
 hex = { workspace = true }
 hex-literal = { workspace = true }

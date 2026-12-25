@@ -12,11 +12,21 @@ pub use spend::*;
 
 use binky::Result;
 use chik_protocol::Coin;
-use chik_sdk_driver::{self as sdk, VaultInfo};
+use chik_sdk_driver::{self as sdk, SingletonInfo, VaultInfo};
 use chik_sdk_types::{Mod, puzzles::AddDelegatedPuzzleWrapper};
 use clvk_utils::TreeHash;
 
 use crate::{Program, Proof};
+
+pub trait VaultInfoExt {
+    fn puzzle_hash(&self) -> Result<TreeHash>;
+}
+
+impl VaultInfoExt for VaultInfo {
+    fn puzzle_hash(&self) -> Result<TreeHash> {
+        Ok(SingletonInfo::puzzle_hash(self))
+    }
+}
 
 #[derive(Clone)]
 pub struct Vault {

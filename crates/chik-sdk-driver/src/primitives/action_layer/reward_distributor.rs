@@ -11,9 +11,9 @@ use chik_sdk_types::puzzles::{
     RewardDistributorDepositSlotValue, RewardDistributorEntrySlotValue,
     RewardDistributorRewardSlotValue, RewardDistributorSlotNonce, SlotInfo,
 };
-use chik_sdk_types::{Condition, Conditions};
+use chik_sdk_types::{Condition, Conditions, tree_hash_ptr};
 use clvk_traits::{FromClvk, clvk_tuple, match_tuple};
-use clvk_utils::{ToTreeHash, tree_hash};
+use clvk_utils::ToTreeHash;
 use clvkr::NodePtr;
 
 use crate::{
@@ -363,8 +363,10 @@ impl RewardDistributor {
     ) -> Result<RewardDistributorPendingSpendInfo, DriverError> {
         let mut pending_spend_info = RewardDistributorPendingSpendInfo::new(initial_state);
 
-        let inner_solution =
-            ActionLayer::<RewardDistributorState, NodePtr>::parse_solution(ctx, inner_solution)?;
+        let inner_solution = ActionLayer::<RewardDistributorState, NodePtr>::parse_spend_solution(
+            ctx,
+            inner_solution,
+        )?;
 
         for raw_action in &inner_solution.action_spends {
             let delta = Self::pending_info_delta_from_spend(
@@ -574,7 +576,7 @@ impl RewardDistributor {
             return Err(DriverError::Custom("Eve coin not a singleton".to_string()));
         };
 
-        let eve_coin_inner_puzzle_hash = tree_hash(ctx, eve_coin_puzzle.inner_puzzle);
+        let eve_coin_inner_puzzle_hash = tree_hash_ptr(ctx, eve_coin_puzzle.inner_puzzle);
 
         let eve_coin_solution_ptr = ctx.alloc(&eve_coin_spend.solution)?;
         let eve_coin_output = ctx.run(eve_coin_puzzle_ptr, eve_coin_solution_ptr)?;

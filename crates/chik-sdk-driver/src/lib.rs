@@ -3,10 +3,12 @@
 #![allow(clippy::large_stack_arrays)]
 #![doc = include_str!("../docs.md")]
 #![cfg_attr(not(test), warn(missing_docs))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod action_system;
 mod actions;
 mod clear_signing;
+mod cost_budget;
 mod driver_error;
 mod hashed_ptr;
 mod internal_custody;
@@ -23,6 +25,7 @@ mod spend_with_conditions;
 pub use action_system::*;
 pub use actions::*;
 pub use clear_signing::*;
+pub(crate) use cost_budget::{CostBudget, STEP_COST};
 pub use driver_error::*;
 pub use hashed_ptr::*;
 pub use internal_custody::*;

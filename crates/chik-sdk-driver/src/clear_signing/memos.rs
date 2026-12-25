@@ -1,11 +1,10 @@
 use chik_protocol::Bytes32;
 use chik_puzzle_types::Memos;
-use chik_sdk_types::{Condition, conditions::CreateCoin};
-use clvk_traits::{FromClvk, clvk_quote};
-use clvk_utils::{ToTreeHash, tree_hash};
+use chik_sdk_types::{Condition, conditions::CreateCoin, tree_hash_ptr};
+use clvk_traits::FromClvk;
 use clvkr::{Allocator, NodePtr};
 
-use crate::{ClawbackV2, RevealedP2Puzzle, Reveals};
+use crate::{ClawbackV2, RevealedP2Puzzle, Reveals, clear_signing::parse_conditions};
 
 /// The destination and memos of a created coin.
 #[derive(Debug, Clone)]
@@ -70,15 +69,15 @@ pub fn parse_memos(
     }
 
     // If we're parsing a p2 conditions or singleton, we can try to parse the fixed conditions.
-    if let Some(RevealedP2Puzzle::P2ConditionsOrSingleton(p2_conditions_or_singleton)) =
-        reveals.p2_puzzle(p2_create_coin.puzzle_hash.into())
+    if let Some(RevealedP2Puzzle::P2ConditionsOrSingleton {
+        p2: p2_conditions_or_singleton,
+        ..
+    }) = reveals.p2_puzzle(p2_create_coin.puzzle_hash.into())
         && let Ok((_hint, (memo, rest))) =
             <(Bytes32, (NodePtr, NodePtr))>::from_clvk(allocator, memos)
-        && let Ok(conditions) = Vec::<Condition>::from_clvk(allocator, memo)
+        && let Some(conditions) = parse_conditions(allocator, memo)
         && p2_conditions_or_singleton
-            .match_quoted_conditions_hash(
-                clvk_quote!(tree_hash(allocator, memo)).tree_hash().into(),
-            )
+            .match_conditions_hash(tree_hash_ptr(allocator, memo))
             .is_some()
     {
         return ParsedMemos {
@@ -122,4 +121,62 @@ fn parse_memo_list(allocator: &Allocator, memos: NodePtr) -> Vec<String> {
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use chiklisp::classic::clvk_tools::binutils::assemble;
+    use clvk_traits::{ToClvk, clvk_quote};
+    use clvk_utils::{ToTreeHash, tree_hash};
+    use rstest::rstest;
+
+    use crate::{P2ConditionsOrSingleton, P2ConditionsOrSingletonVersion};
+
+    use super::*;
+
+    /// Fixed conditions are only shown if clear signing can interpret all of them.
+    #[rstest]
+    #[case::recognized(
+        "((51 0x0101010101010101010101010101010101010101010101010101010101010101 1))",
+        true
+    )]
+    #[case::negative_amount(
+        "((51 0x0101010101010101010101010101010101010101010101010101010101010101 -5))",
+        false
+    )]
+    #[case::invalid_message(
+        "((51 0x0101010101010101010101010101010101010101010101010101010101010101 1) (66 0x3f))",
+        false
+    )]
+    fn test_fixed_conditions_memo(
+        #[case] conditions: &str,
+        #[case] recognized: bool,
+    ) -> anyhow::Result<()> {
+        let mut allocator = Allocator::new();
+
+        let conditions = assemble(&mut allocator, conditions).unwrap();
+        let quoted_conditions_hash = clvk_quote!(tree_hash(&allocator, conditions)).tree_hash();
+
+        let p2 = P2ConditionsOrSingleton::from_quoted_conditions_hash(
+            Bytes32::default(),
+            0,
+            quoted_conditions_hash.into(),
+            P2ConditionsOrSingletonVersion::FixedPuzzleMember,
+        );
+
+        let mut reveals = Reveals::default();
+        reveals.reveal_p2_conditions_or_singleton(p2);
+
+        let memos = (Bytes32::default(), (conditions, ())).to_clvk(&mut allocator)?;
+        let create_coin = CreateCoin::new(p2.tree_hash().into(), 1, Memos::Some(memos));
+
+        let parsed = parse_memos(&reveals, &allocator, create_coin, false);
+
+        assert_eq!(parsed.fixed_conditions.is_some(), recognized);
+
+        // Unrecognized fixed conditions still don't change where the coin goes.
+        assert_eq!(parsed.p2_puzzle_hash, p2.tree_hash().into());
+
+        Ok(())
+    }
 }

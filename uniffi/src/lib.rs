@@ -114,15 +114,17 @@ fn alloc(
             clvk.receive_message(value.mode, value.message, value.data)?
         }
         ClvkValue::Softfork(value) => clvk.softfork(value.cost, value.rest)?,
-        ClvkValue::MeltSingleton(_value) => clvk.melt_singleton()?,
+        ClvkValue::MeltSingleton(value) => clvk.melt_singleton(value.puzzle_hash)?,
         ClvkValue::TransferNft(value) => clvk.transfer_nft(
             value.launcher_id,
             value.trade_prices.clone(),
             value.singleton_inner_puzzle_hash,
         )?,
-        ClvkValue::RunCatTail(value) => {
-            clvk.run_cat_tail(value.program.clone(), value.solution.clone())?
-        }
+        ClvkValue::RunCatTail(value) => clvk.run_cat_tail(
+            value.puzzle_hash,
+            value.program.clone(),
+            value.solution.clone(),
+        )?,
         ClvkValue::UpdateNftMetadata(value) => clvk.update_nft_metadata(
             value.updater_puzzle_reveal.clone(),
             value.updater_solution.clone(),

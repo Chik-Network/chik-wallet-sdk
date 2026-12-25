@@ -1,3 +1,6 @@
+use chik_consensus::consensus_constants::ConsensusConstants;
+use chik_sdk_types::TESTNET11_CONSTANTS;
+
 /// Options for creating a [`Simulator`](crate::Simulator).
 ///
 /// # Example
@@ -13,7 +16,7 @@
 /// });
 /// assert_eq!(sim.height(), 0);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimulatorConfig {
     /// The seed for the random number generator used for coin parent ids, key pairs, and header
     /// hashes. Defaults to `1337`.
@@ -31,6 +34,31 @@ pub struct SimulatorConfig {
     /// [`Simulator::hinted_coins`](crate::Simulator::hinted_coins) and hint lookups. Defaults to
     /// `true`.
     pub save_hints: bool,
+    /// The consensus constants that spend bundles are validated with, including the `AGG_SIG_*`
+    /// additional data that [`Simulator::spend_coins`](crate::Simulator::spend_coins) signs
+    /// with. Defaults to [`TESTNET11_CONSTANTS`]. Use
+    /// [`default_constants`](chik_sdk_types::default_constants) to simulate another network.
+    ///
+    /// Puzzles run with the consensus rules of these constants just before hard fork 2 (see
+    /// [`consensus_flags`](chik_sdk_types::consensus_flags)), which match mainnet until hard
+    /// fork 2 activates, whatever the simulator's height. Set `hard_fork2_height` to `0` to
+    /// simulate the rules from hard fork 2 instead, such as to use `keccak256` outside of the
+    /// softfork guard:
+    ///
+    /// ```
+    /// use chik_sdk_test::{Simulator, SimulatorConfig};
+    /// use chik_sdk_types::TESTNET11_CONSTANTS;
+    ///
+    /// let mut constants = TESTNET11_CONSTANTS.clone();
+    /// constants.hard_fork2_height = 0;
+    ///
+    /// let sim = Simulator::with_config(SimulatorConfig {
+    ///     constants,
+    ///     ..Default::default()
+    /// });
+    /// # let _ = sim;
+    /// ```
+    pub constants: ConsensusConstants,
 }
 
 impl Default for SimulatorConfig {
@@ -40,6 +68,7 @@ impl Default for SimulatorConfig {
             timestamp_mode: TimestampMode::default(),
             save_spends: true,
             save_hints: true,
+            constants: TESTNET11_CONSTANTS.clone(),
         }
     }
 }

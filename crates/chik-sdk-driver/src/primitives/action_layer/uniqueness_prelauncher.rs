@@ -3,9 +3,10 @@ use chik_puzzles::SINGLETON_LAUNCHER_HASH;
 use chik_sdk_types::{
     Mod,
     puzzles::{UniquenessPrelauncher1stCurryArgs, UniquenessPrelauncher2ndCurryArgs},
+    tree_hash_ptr,
 };
 use clvk_traits::ToClvk;
-use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash, tree_hash};
+use clvk_utils::{CurriedProgram, ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 
 use crate::{DriverError, Launcher, SpendContext};
@@ -61,7 +62,7 @@ impl<V> UniquenessPrelauncher<V> {
         V: ToClvk<Allocator> + Clone,
     {
         let value_ptr = value.to_clvk(allocator)?;
-        let value_hash = tree_hash(allocator, value_ptr);
+        let value_hash = tree_hash_ptr(allocator, value_ptr);
 
         Ok(Self::from_coin(
             Coin::new(

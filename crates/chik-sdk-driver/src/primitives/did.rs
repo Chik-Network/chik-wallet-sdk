@@ -2,9 +2,9 @@ use chik_protocol::{Bytes32, Coin};
 use chik_puzzle_types::{
     LineageProof, Memos, Proof, did::DidSolution, singleton::SingletonSolution,
 };
-use chik_sdk_types::{Condition, Conditions, run_puzzle};
+use chik_sdk_types::{Condition, Conditions, run_puzzle, tree_hash_ptr};
 use clvk_traits::{FromClvk, ToClvk};
-use clvk_utils::{ToTreeHash, tree_hash};
+use clvk_utils::ToTreeHash;
 use clvkr::{Allocator, NodePtr};
 
 use crate::{
@@ -350,7 +350,7 @@ impl Did {
         let (hint, _) = <(Bytes32, NodePtr)>::from_clvk(allocator, memos)?;
 
         let metadata_ptr = did_layer.metadata.to_clvk(allocator)?;
-        let metadata_hash = tree_hash(allocator, metadata_ptr);
+        let metadata_hash = tree_hash_ptr(allocator, metadata_ptr);
         let did_layer_hashed = did_layer.with_metadata(metadata_hash);
 
         let parent_inner_puzzle_hash = did_layer_hashed.tree_hash().into();
@@ -780,7 +780,7 @@ mod tests {
         alice_p2.spend(ctx, alice.coin, create_did)?;
         sim.spend_coins(ctx.take(), slice::from_ref(&alice.sk))?;
 
-        did.spend_with(ctx, &alice_p2, Conditions::new().melt_singleton())?;
+        did.spend_with(ctx, &alice_p2, Conditions::new().melt_singleton(None))?;
         let coin_spend = ctx.take().remove(0);
 
         assert_eq!(parse_child_from_spend(ctx, &coin_spend, did.coin)?, None);

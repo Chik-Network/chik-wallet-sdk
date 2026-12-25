@@ -15,9 +15,8 @@ use chik_consensus::{
     validation_error::{ErrorCode, ValidationErr},
 };
 use chik_protocol::{Bytes, SpendBundle};
-use chik_sdk_types::run_puzzle_with_cost;
+use chik_sdk_types::{run_puzzle_with_flags, tree_hash_ptr};
 use chik_sha2::Sha256;
-use clvk_utils::tree_hash;
 use clvkr::{Allocator, reduction::Reduction, serde::node_from_bytes};
 
 // TODO: This function is copied here because WASM doesn't support std::time::Instant
@@ -93,14 +92,15 @@ pub fn run_spendbundle(
         let amount = a.new_number(coin_spend.coin.amount.into())?;
         let atoms_before = a.atom_count();
         let pairs_before = a.pair_count();
-        let Reduction(clvk_cost, conditions) = run_puzzle_with_cost(a, puz, sol, cost_left, false)?;
+        let Reduction(clvk_cost, conditions) =
+            run_puzzle_with_flags(a, puz, sol, cost_left, flags.to_clvk_flags())?;
 
         ret.execution_cost += clvk_cost;
         subtract_cost(&mut cost_left, clvk_cost)?;
         let atom_count = (a.atom_count() - atoms_before) as u64;
         let pair_count = (a.pair_count() - pairs_before) as u64;
 
-        let buf = tree_hash(a, puz);
+        let buf = tree_hash_ptr(a, puz);
         if coin_spend.coin.puzzle_hash != buf.into() {
             return Err(ValidationErr::Err(ErrorCode::WrongPuzzleHash));
         }

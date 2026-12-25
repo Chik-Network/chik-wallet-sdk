@@ -4,9 +4,9 @@ use std::{
 };
 
 use chik_protocol::{Bytes32, Coin, CoinSpend, Program};
-use chik_sdk_types::{Conditions, Mod, conditions::Memos, run_puzzle};
+use chik_sdk_types::{Conditions, Mod, conditions::Memos, run_puzzle, tree_hash_ptr};
 use clvk_traits::{FromClvk, ToClvk, clvk_quote};
-use clvk_utils::{CurriedProgram, TreeHash, tree_hash};
+use clvk_utils::{CurriedProgram, TreeHash};
 use clvkr::{
     Allocator, NodePtr,
     allocator::Checkpoint,
@@ -138,7 +138,7 @@ impl SpendContext {
 
     /// Calculates the tree hash of the value at a pointer.
     pub fn tree_hash(&self, ptr: NodePtr) -> TreeHash {
-        tree_hash(&self.allocator, ptr)
+        tree_hash_ptr(&self.allocator, ptr)
     }
 
     /// Runs a puzzle with a solution, and returns the output.

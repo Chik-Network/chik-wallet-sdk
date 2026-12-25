@@ -3,10 +3,10 @@ use chik_puzzle_types::{
     Memos,
     offer::{NotarizedPayment, Payment},
 };
-use clvk_utils::{ToTreeHash, TreeHash, tree_hash};
+use clvk_utils::{ToTreeHash, TreeHash};
 use clvkr::{Allocator, NodePtr};
 
-use crate::{announcement_id, conditions::AssertPuzzleAnnouncement};
+use crate::{announcement_id, conditions::AssertPuzzleAnnouncement, tree_hash_ptr};
 
 /// Creates the condition that asserts a notarized payment was made by a settlement payments coin.
 ///
@@ -69,7 +69,7 @@ pub fn tree_hash_notarized_payment(
                 puzzle_hash: payment.puzzle_hash,
                 amount: payment.amount,
                 memos: match payment.memos {
-                    Memos::Some(memos) => Memos::Some(tree_hash(allocator, memos)),
+                    Memos::Some(memos) => Memos::Some(tree_hash_ptr(allocator, memos)),
                     Memos::None => Memos::None,
                 },
             })

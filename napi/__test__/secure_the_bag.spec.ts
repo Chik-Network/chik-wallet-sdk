@@ -300,7 +300,7 @@ test("spends the path to one payment of a revocable cat bag", (t) => {
         alice.pk,
         clvk.delegatedSpend([
           clvk.createCoin(bag.rootHash(), 1000n, clvk.alloc([bag.rootHash()])),
-          clvk.runCatTail(tail, clvk.nil()),
+          clvk.runCatTail(null, tail, clvk.nil()),
         ]),
       ),
     ),
